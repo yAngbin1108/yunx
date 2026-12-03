@@ -78,10 +78,39 @@ final class UCResolver: ShareResolver {
         return all
     }
 
+    /// 刷新 __puus：去掉旧值后请求 /config 让服务端重新下发（HttpOnly，登录后约 3 小时失效；不刷新会导致分享直链 CDN 回调 403/412）
+    private func refreshCookie(_ cookie: String) async -> String {
+        guard !cookie.isEmpty else { return cookie }
+        let stripped = cookie.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("__puus=") }.joined(separator: "; ")
+        guard let r = try? await HTTPClient.shared.send("\(base)/config", headers: [
+            "Cookie": stripped, "User-Agent": Self.webUA, "Referer": "\(origin)/",
+        ]) else { return cookie }
+        return Self.mergeCookies(cookie, r.cookies, tracked: ["__puus", "__pus"])
+    }
+
+    static func mergeCookies(_ cookie: String, _ add: [String: String], tracked: Set<String>) -> String {
+        var pairs: [String: String] = [:]
+        var order: [String] = []
+        for item in cookie.split(separator: ";") {
+            let s = item.trimmingCharacters(in: .whitespaces)
+            guard let eq = s.firstIndex(of: "=") else { continue }
+            let k = String(s[..<eq])
+            if pairs[k] == nil { order.append(k) }
+            pairs[k] = String(s[s.index(after: eq)...])
+        }
+        for (k, v) in add where tracked.contains(k) {
+            if pairs[k] == nil { order.append(k) }
+            pairs[k] = v
+        }
+        return order.map { "\($0)=\(pairs[$0] ?? "")" }.joined(separator: "; ")
+    }
+
     func downloadLink(_ session: ShareSession, file: ShareFile, cookie: String) async throws -> DownloadLink {
-        let isGuest = cookie.isEmpty
+        let liveCookie = await refreshCookie(cookie)
+        let isGuest = liveCookie.isEmpty
         let ext = (file.name as NSString).pathExtension.lowercased()
-        if !isGuest, videoExts.contains(ext), let preview = await videoPreview(session, file: file, cookie: cookie) {
+        if !isGuest, videoExts.contains(ext), let preview = await videoPreview(session, file: file, cookie: liveCookie) {
             return preview
         }
         let body: [String: Any] = ["fids": [file.id], "pwd_id": session.shareId, "stoken": session.token, "fids_token": [file.token]]
@@ -91,7 +120,7 @@ final class UCResolver: ShareResolver {
             let pugs = lock.withLock { guestPugs }
             if !pugs.isEmpty { headers["Cookie"] = pugs }
         } else {
-            headers = ["User-Agent": Self.webUA, "Cookie": cookie]
+            headers = ["User-Agent": Self.webUA, "Cookie": liveCookie]
         }
         let response = try await HTTPClient.shared.postJSON("\(base)/file/download?entry=ft&fr=pc&pr=UCBrowser", object: body, headers: headers)
         if let pugs = response.cookies["__pugs"], !pugs.isEmpty {
@@ -100,11 +129,13 @@ final class UCResolver: ShareResolver {
         let item = try checked(response)["data"][0]
         let url = item["download_url"].string
         guard !url.isEmpty else { throw ResolveError("UC 未返回下载链接") }
+        let downloadCookie = isGuest ? lock.withLock { guestPugs }
+            : Self.mergeCookies(liveCookie, response.cookies, tracked: ["__puus", "__pus"])
         return DownloadLink(
             fileName: file.name.isEmpty ? item["file_name"].string : file.name,
             url: url,
             size: item["size"].int64 > 0 ? item["size"].int64 : file.size,
-            headers: downloadHeaders(cookie: isGuest ? lock.withLock { guestPugs } : cookie, guest: isGuest)
+            headers: downloadHeaders(cookie: downloadCookie, guest: isGuest)
         )
     }
 

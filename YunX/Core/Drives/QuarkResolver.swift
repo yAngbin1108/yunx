@@ -82,13 +82,44 @@ final class QuarkResolver: ShareResolver {
         return all
     }
 
+    /// 刷新 __puus：去掉旧值后请求 /config，服务端会重新下发新的 __puus/__pus。
+    /// __puus 是 HttpOnly、登录后约 3 小时失效；不刷新时分享直链会带过期凭证，CDN 的 checkplay 回调直接 403/412。
+    private func refreshCookie(_ cookie: String) async -> String {
+        guard !cookie.isEmpty else { return cookie }
+        let stripped = cookie.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("__puus=") }.joined(separator: "; ")
+        guard let r = try? await HTTPClient.shared.send("\(base)/config", headers: [
+            "Cookie": stripped, "User-Agent": Self.apiUA, "Referer": "https://pan.quark.cn/",
+        ]) else { return cookie }
+        return Self.mergeCookies(cookie, r.cookies, tracked: ["__puus", "__pus"])
+    }
+
+    /// 把响应下发的新 Cookie 合并进旧 Cookie（已存在的键原位替换，新键追加）
+    static func mergeCookies(_ cookie: String, _ add: [String: String], tracked: Set<String>) -> String {
+        var pairs: [String: String] = [:]
+        var order: [String] = []
+        for item in cookie.split(separator: ";") {
+            let s = item.trimmingCharacters(in: .whitespaces)
+            guard let eq = s.firstIndex(of: "=") else { continue }
+            let k = String(s[..<eq])
+            if pairs[k] == nil { order.append(k) }
+            pairs[k] = String(s[s.index(after: eq)...])
+        }
+        for (k, v) in add where tracked.contains(k) {
+            if pairs[k] == nil { order.append(k) }
+            pairs[k] = v
+        }
+        return order.map { "\($0)=\(pairs[$0] ?? "")" }.joined(separator: "; ")
+    }
+
     func downloadLink(_ session: ShareSession, file: ShareFile, cookie: String) async throws -> DownloadLink {
+        let liveCookie = await refreshCookie(cookie)
         let body: [String: Any] = [
             "fids": [file.id], "fids_token": [file.token], "pwd_id": session.shareId,
             "stoken": session.token, "speedup_session": "", "token": "",
         ]
-        let isGuest = cookie.isEmpty
-        let requestCookie = isGuest ? lock.withLock { guestPugs } : cookie
+        let isGuest = liveCookie.isEmpty
+        let requestCookie = isGuest ? lock.withLock { guestPugs } : liveCookie
         var h = ["User-Agent": Self.apiUA]
         if !requestCookie.isEmpty { h["Cookie"] = requestCookie }
         let response = try await HTTPClient.shared.postJSON(
@@ -101,7 +132,9 @@ final class QuarkResolver: ShareResolver {
         let item = try checked(response)["data"][0]
         let url = item["download_url"].string
         guard !url.isEmpty else { throw ResolveError("夸克未返回下载链接") }
-        let downloadCookie = isGuest ? lock.withLock { guestPugs } : cookie
+        // 登录态：再把本次 download 响应对 __puus/__pus 的续期合并进来（与 Cloudn absorbCookies 一致）
+        let downloadCookie = isGuest ? lock.withLock { guestPugs }
+            : Self.mergeCookies(liveCookie, response.cookies, tracked: ["__puus", "__pus"])
         var downloadHeaders = ["User-Agent": Self.apiUA, "Referer": "https://pan.quark.cn/"]
         if !downloadCookie.isEmpty { downloadHeaders["Cookie"] = downloadCookie }
         return DownloadLink(
