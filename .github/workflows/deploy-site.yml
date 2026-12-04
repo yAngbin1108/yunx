@@ -45,14 +45,20 @@ jobs:
             echo "$sha" > "$4/commit"
           }
           fetch "Build iOS" main YunX-unsigned-ipa in/swiftui
-          fetch "Build Flutter iOS" flutter YunX-Flutter-unsigned-ipa in/flutter
+          # Flutter 版工作流不存在时跳过，避免整条流水线失败
+          if fetch "Build Flutter iOS" flutter YunX-Flutter-unsigned-ipa in/flutter; then
+            echo "FLUTTER_ARG=flutter=in/flutter/YunX-Flutter-unsigned.ipa=$(cat in/flutter/commit)" >> "$GITHUB_ENV"
+          else
+            echo "::warning::未找到 Flutter 构建，仅打包原生版"
+            echo "FLUTTER_ARG=" >> "$GITHUB_ENV"
+          fi
 
       - name: 组装站点
         run: |
           # 绝对地址用 __BASE__/ 占位，由 Worker 在访问时替换成实际域名
           python3 scripts/build_site.py site dist/public "__BASE__/" \
             "swiftui=in/swiftui/YunX-unsigned.ipa=$(cat in/swiftui/commit)" \
-            "flutter=in/flutter/YunX-Flutter-unsigned.ipa=$(cat in/flutter/commit)"
+            $FLUTTER_ARG
           cp cloudflare/worker.js cloudflare/wrangler.jsonc dist/
           cat > dist/README.md <<EOF
           # site-dist
