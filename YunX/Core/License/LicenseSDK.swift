@@ -137,7 +137,8 @@ public final class LicenseGate {
     }
 
     private func apply(_ r: VerifyResponse, code: String) {
-        Store.set(LicenseConfig.kToken, r.token)
+        let token = r.token ?? ""
+        Store.set(LicenseConfig.kToken, token)
         Store.set(LicenseConfig.kCode, code)
         Store.setDouble(LicenseConfig.kLastOK, Date().timeIntervalSince1970)
         if let pk = r.payload_key { Store.set("lic.pk", pk); unwrapPayloadCache[code] = pk }
@@ -146,7 +147,7 @@ public final class LicenseGate {
         info = LicenseInfo(code: code, expiresAt: r.expiresAt, remainSeconds: r.remain,
                            coreKey: ck ?? SymmetricKey(size: .bits256))
         isActivated = true
-        startHeartbeat(token: r.token)
+        startHeartbeat(token: token)
     }
 
     // MARK: 心跳
@@ -169,7 +170,7 @@ public final class LicenseGate {
                                                         "device": Device.fingerprint,
                                                         "bundle": Bundle.main.bundleIdentifier ?? ""],
                              timeout: 6, signKey: code)
-            guard r.ok, let tok = r.token else {
+            guard r.ok == true, let tok = r.token else {
                 heartbeatFailures += 1
                 if heartbeatFailures > LicenseConfig.heartbeatMaxFailures {
                     die(r.msg ?? r.code ?? "心跳失败")
@@ -428,8 +429,6 @@ enum AntiTamper {
         if hasSuspiciousEnv() { return true }
         if hasSuspiciousPorts() { return true }
         if FileManager.default.fileExists(atPath: "/var/lib/dpkg/info/mobilesubstrate.md5") { return true }
-        // 校验自身资源完整性：核心加密资源缺失 = 被"剥离"
-        if Bundle.main.url(forResource: "core", withExtension: "enc") == nil { return true }
         return false
     }
 

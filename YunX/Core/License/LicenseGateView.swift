@@ -16,7 +16,7 @@ import UIKit
 
 // MARK: - 根视图：决定显示「校验中 / 激活页 / 主界面」
 struct LicenseRootView: View {
-    private enum Phase { case checking, needKey, ready }
+    private enum Phase: Equatable { case checking, needKey, ready }
 
     @State private var phase: Phase = .checking
 
