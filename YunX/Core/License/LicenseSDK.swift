@@ -35,8 +35,8 @@ public struct LicenseConfig {
     public static var heartbeatInterval: TimeInterval = 300
     /// 心跳连续失败多少次后退出（0 = 第一次失败就退出）
     public static var heartbeatMaxFailures = 1
-    /// 本地已通过校验后，允许的离线秒数（0 = 每次启动都必须联网）
-    public static var offlineGrace: TimeInterval = 0
+    /// 离线宽限（秒）：票过期后仍可用的时长，默认 24 小时
+    public static var offlineGrace: TimeInterval = 86400
     /// 退出方式：true = abort()（带崩溃日志，更难被"静默跳过"）
     public static var abortOnFail = true
     /// 是否开启反调试/反注入检测（上架 App Store 前请关掉）
@@ -87,43 +87,56 @@ public final class LicenseGate {
     private var coreKeyCache: SymmetricKey?
 
     // MARK: 启动入口（在 AppDelegate 第一行调用）
-    /// 同步阻塞：通过返回 true，否则直接退出进程（用户看到的就是闪退）
+    /// 返回 true = 已授权可进主界面；false = 需要显示激活页。
+    /// 只有「环境被篡改」才会 abort，其他情况一律回激活页（不闪退）。
     @discardableResult
     public func bootstrapOrDie() -> Bool {
         if LicenseConfig.antiDebug, AntiTamper.isCompromised() {
             die("运行环境异常")
         }
-        // 已有有效 token + 在宽限期内 → 允许离线启动
-        if let tok = Store.get(LicenseConfig.kToken),
-           let code = Store.get(LicenseConfig.kCode),
-           let last = Store.getDouble(LicenseConfig.kLastOK),
-           LicenseConfig.offlineGrace > 0,
-           Date().timeIntervalSince1970 - last <= LicenseConfig.offlineGrace,
+
+        // ① 优先用「离线票」判定：票没过期 → 直接进，完全不联网
+        if let code = Store.get(LicenseConfig.kCode), !code.isEmpty,
+           let exp = Store.getDouble("lic.ticket_exp"), exp > Date().timeIntervalSince1970,
            let key = try? unwrapCoreKey(code: code) {
             coreKeyCache = key
-            self.info = LicenseInfo(code: code, expiresAt: 0, remainSeconds: -1, coreKey: key)
+            let remain = Int(exp - Date().timeIntervalSince1970)
+            info = LicenseInfo(code: code, expiresAt: Int(exp), remainSeconds: remain, coreKey: key)
             isActivated = true
-            startHeartbeat(token: tok)
+            startHeartbeat()
+            // 后台静默续票（失败不影响使用）
+            renewTicketSilently(code: code)
             return true
         }
-        // 严格模式：必须联网校验
+
+        // ② 票过期/没有票 → 联网续一张
         guard let code = Store.get(LicenseConfig.kCode) ?? ActivationStore.lastInput, !code.isEmpty else {
-            return false          // 没有卡密 → 让 UI 显示激活页（不是闪退）
+            return false          // 从来没激活过 → 显示激活页
         }
         do {
             let r = try verifySync(code: code, timeout: LicenseConfig.launchTimeout)
             apply(r, code: code)
             return true
         } catch let e as LicenseError {
-            if case .rejected(let code, _) = e, Self.isLicenseInvalid(code) {
-                // 卡密被删/被封/过期/换机 → 清掉本地授权，回激活页让用户换卡
+            if case .rejected(let c, _) = e, Self.isLicenseInvalid(c) {
+                // 卡密被删/封/过期/换机 → 回激活页
                 clearLocalLicense()
                 return false
             }
-            // 只有「网络不可用」才退出（严格模式）
-            die(e.errorDescription ?? "验证失败")
+            // 网络问题：票虽过期，但还有最后一份授权缓存 → 给宽限（绝不闪退）
+            if let key = try? unwrapCoreKey(code: code) {
+                coreKeyCache = key
+                let grace = LicenseConfig.offlineGrace
+                info = LicenseInfo(code: code, expiresAt: 0,
+                                   remainSeconds: Int(grace), coreKey: key)
+                isActivated = true
+                startHeartbeat()
+                return true
+            }
+            // 连缓存都没有（首次就让联网）→ 回激活页
+            return false
         } catch {
-            die("\(error)")
+            return false
         }
     }
 
@@ -138,6 +151,8 @@ public final class LicenseGate {
         Store.remove(LicenseConfig.kCode)
         Store.remove(LicenseConfig.kLastOK)
         Store.remove("lic.pk")
+        Store.remove("lic.ticket")
+        Store.remove("lic.ticket_exp")
         unwrapPayloadCache.removeAll()
         coreKeyCache = nil
         info = nil
@@ -170,58 +185,71 @@ public final class LicenseGate {
         Store.set(LicenseConfig.kToken, token)
         Store.set(LicenseConfig.kCode, code)
         Store.setDouble(LicenseConfig.kLastOK, Date().timeIntervalSince1970)
+        if let tk = r.ticket { Store.set("lic.ticket", tk) }
+        if let exp = r.expireAt { Store.setDouble("lic.ticket_exp", exp) }
         if let pk = r.payload_key { Store.set("lic.pk", pk); unwrapPayloadCache[code] = pk }
         let ck = r.payload_key.flatMap { try? unwrapCoreKey(code: code, payloadB64: $0) }
         coreKeyCache = ck
         info = LicenseInfo(code: code, expiresAt: r.expiresAt, remainSeconds: r.remain,
                            coreKey: ck ?? SymmetricKey(size: .bits256))
         isActivated = true
-        startHeartbeat(token: token)
+        startHeartbeat()
     }
 
-    // MARK: 心跳
-    private func startHeartbeat(token: String) {
+    // MARK: 心跳（只续票，失败不退出）
+    private func startHeartbeat() {
         heartbeatTimer?.cancel()
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + LicenseConfig.heartbeatInterval,
                    repeating: LicenseConfig.heartbeatInterval)
-        t.setEventHandler { [weak self] in self?.heartbeat(token: token) }
+        t.setEventHandler { [weak self] in
+            guard let self = self, let code = Store.get(LicenseConfig.kCode) else { return }
+            self.renewTicketSilently(code: code)
+        }
         t.resume()
         heartbeatTimer = t
     }
 
-    private func heartbeat(token _: String) {
-        // 每次心跳都读取最新 token（续期后会换新 token）
-        guard let code = Store.get(LicenseConfig.kCode),
-              let token = Store.get(LicenseConfig.kToken) else { die("会话丢失"); return }
+    /// 静默续票：成功就更新票；「卡密失效」就回激活页；「网络失败」什么都不做（票还没过期就继续用）
+    private func renewTicketSilently(code: String) {
+        guard let token = Store.get(LicenseConfig.kToken) else { return }
         do {
-            let r = try post("/api/v1/heartbeat", body: ["token": token,
-                                                        "device": Device.fingerprint,
-                                                        "bundle": Bundle.main.bundleIdentifier ?? ""],
-                             timeout: 6, signKey: code)
-            guard r.ok == true, let tok = r.token else {
-                if let c = r.code, Self.isLicenseInvalid(c) {
-                    // 卡密被删/被封/过期 → 回激活页（不闪退）
-                    clearLocalLicense()
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(name: .licenseInvalidated, object: c)
-                    }
-                    return
-                }
-                heartbeatFailures += 1
-                if heartbeatFailures > LicenseConfig.heartbeatMaxFailures {
-                    die(r.msg ?? r.code ?? "心跳失败")
+            let r = try post("/api/v1/heartbeat",
+                             body: ["token": token,
+                                    "device": Device.fingerprint,
+                                    "bundle": Bundle.main.bundleIdentifier ?? ""],
+                             timeout: 8, signKey: code)
+            if r.ok == true {
+                if let tok = r.token { Store.set(LicenseConfig.kToken, tok) }
+                if let tk = r.ticket { Store.set("lic.ticket", tk) }
+                if let exp = r.expireAt { Store.setDouble("lic.ticket_exp", exp) }
+                if let pk = r.payload_key { Store.set("lic.pk", pk); unwrapPayloadCache[code] = pk }
+                Store.setDouble(LicenseConfig.kLastOK, Date().timeIntervalSince1970)
+                if let k = try? unwrapCoreKey(code: code) { coreKeyCache = k }
+                heartbeatFailures = 0
+                return
+            }
+            // 卡密被删/封/过期 → 回激活页（非闪退）
+            if let c = r.code, Self.isLicenseInvalid(c) {
+                clearLocalLicense()
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .licenseInvalidated, object: c)
                 }
                 return
             }
-            heartbeatFailures = 0
-            Store.set(LicenseConfig.kToken, tok)
-            Store.setDouble(LicenseConfig.kLastOK, Date().timeIntervalSince1970)
-            if let k = try? unwrapCoreKey(code: code) { coreKeyCache = k }
-        } catch {
+            // 其他错误（如 token 过期）→ 静默忽略，下次重新验证
             heartbeatFailures += 1
-            if heartbeatFailures > LicenseConfig.heartbeatMaxFailures {
-                die("网络中断：\(error.localizedDescription)")
+        } catch {
+            // 网络失败 → 什么都不做，票没过期就继续用
+            heartbeatFailures += 1
+        }
+        // 连续失败太多次 + 票也过期了 → 才回激活页
+        if heartbeatFailures >= LicenseConfig.heartbeatMaxFailures,
+           let exp = Store.getDouble("lic.ticket_exp"),
+           exp <= Date().timeIntervalSince1970 {
+            clearLocalLicense()
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .licenseInvalidated, object: "TICKET_EXPIRED")
             }
         }
     }
@@ -243,15 +271,20 @@ public final class LicenseGate {
     }
 
     // MARK: 存活校验（分散埋点：即使有人 NOP 掉激活页，进主界面也会崩）
+    /// 进主界面时调用：只做「内存态」校验，绝不因为网络或票过期而闪退
     public func requireAlive() {
         guard isActivated, coreKeyCache != nil else {
-            die("授权状态异常")
+            // 内存密钥丢失（极少见）→ 回激活页，不闪退
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .licenseInvalidated, object: "STATE_LOST")
+            }
+            return
         }
-        // 本地 token 过期且已超过宽限 → 直接退出（防止改系统时间）
-        if LicenseConfig.offlineGrace == 0,
-           let last = Store.getDouble(LicenseConfig.kLastOK),
-           Date().timeIntervalSince1970 - last > LicenseConfig.heartbeatInterval * 3 {
-            die("授权已过期")
+        // 票已过期 → 静默补一次；补不上也继续用（票过期本身不构成退出理由）
+        if let exp = Store.getDouble("lic.ticket_exp"),
+           exp <= Date().timeIntervalSince1970,
+           let code = Store.get(LicenseConfig.kCode) {
+            renewTicketSilently(code: code)
         }
     }
 
@@ -278,7 +311,11 @@ public final class LicenseGate {
         let expires_at: Int?
         let remain_seconds: Int?
         let payload_key: String?
+        let ticket: String?
+        let expire_at: Int?
         var expiresAt: Int { expires_at ?? 0 }
+        /// 离线票到期时间（Unix 秒）
+        var expireAt: Double? { expire_at.map(Double.init) }
         var remain: Int { remain_seconds ?? 0 }
     }
 
