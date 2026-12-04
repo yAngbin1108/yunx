@@ -13,6 +13,12 @@
 
 import SwiftUI
 import UIKit
+import Combine
+
+extension Notification.Name {
+    /// 卡密失效（被删/被封/过期）→ 根视图退回激活页
+    static let licenseInvalidated = Notification.Name("license.invalidated")
+}
 
 // MARK: - 根视图：决定显示「校验中 / 激活页 / 主界面」
 struct LicenseRootView: View {
@@ -31,6 +37,9 @@ struct LicenseRootView: View {
                 RootView()
                     .onAppear { LicenseGate.shared.requireAlive() }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .licenseInvalidated)) { _ in
+            withAnimation(.easeInOut(duration: 0.25)) { phase = .needKey }
         }
         .task {
             guard phase == .checking else { return }

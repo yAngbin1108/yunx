@@ -112,9 +112,36 @@ public final class LicenseGate {
             let r = try verifySync(code: code, timeout: LicenseConfig.launchTimeout)
             apply(r, code: code)
             return true
+        } catch let e as LicenseError {
+            if case .rejected(let code, _) = e, Self.isLicenseInvalid(code) {
+                // 卡密被删/被封/过期/换机 → 清掉本地授权，回激活页让用户换卡
+                clearLocalLicense()
+                return false
+            }
+            // 只有「网络不可用」才退出（严格模式）
+            die(e.errorDescription ?? "验证失败")
         } catch {
-            die((error as? LicenseError)?.errorDescription ?? "\(error)")
+            die("\(error)")
         }
+    }
+
+    /// 这些错误代表「这张卡不能用了」，应该回激活页而不是闪退
+    static func isLicenseInvalid(_ code: String) -> Bool {
+        ["KEY_NOT_FOUND", "KEY_BANNED", "EXPIRED", "DEVICE_LIMIT", "DEVICE_BANNED"].contains(code)
+    }
+
+    /// 清除本地授权（Keychain + UserDefaults + 内存密钥）
+    func clearLocalLicense() {
+        Store.remove(LicenseConfig.kToken)
+        Store.remove(LicenseConfig.kCode)
+        Store.remove(LicenseConfig.kLastOK)
+        Store.remove("lic.pk")
+        unwrapPayloadCache.removeAll()
+        coreKeyCache = nil
+        info = nil
+        isActivated = false
+        heartbeatTimer?.cancel()
+        heartbeatTimer = nil
     }
 
     // MARK: 激活（UI 调用）
@@ -171,6 +198,14 @@ public final class LicenseGate {
                                                         "bundle": Bundle.main.bundleIdentifier ?? ""],
                              timeout: 6, signKey: code)
             guard r.ok == true, let tok = r.token else {
+                if let c = r.code, Self.isLicenseInvalid(c) {
+                    // 卡密被删/被封/过期 → 回激活页（不闪退）
+                    clearLocalLicense()
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .licenseInvalidated, object: c)
+                    }
+                    return
+                }
                 heartbeatFailures += 1
                 if heartbeatFailures > LicenseConfig.heartbeatMaxFailures {
                     die(r.msg ?? r.code ?? "心跳失败")
@@ -368,6 +403,14 @@ enum Store {
         if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
            let d = out as? Data, let s = String(data: d, encoding: .utf8) { return s }
         return UserDefaults.standard.string(forKey: key)
+    }
+
+    static func remove(_ key: String) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: key]
+        SecItemDelete(q as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: key)
     }
 
     static func setDouble(_ key: String, _ v: Double) { set(key, String(v)) }
