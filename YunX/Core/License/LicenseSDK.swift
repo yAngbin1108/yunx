@@ -24,9 +24,11 @@ import Security
 // MARK: - 配置（改成你自己的）
 public struct LicenseConfig {
     /// 服务端地址（Cloudflare Workers / VPS 均可）
-    public static var apiBase = "https://kami-license.2937190056.workers.dev"   // 卡密服务端
+    /// 卡密服务端（AES-GCM 密文，`strings` 搜不到明文）
+    /// 改地址时：python3 Tools/secure_strings.py "https://新地址" 然后替换下面的字符串
+    public static var apiBase = SecureString.decode("mLyJVXgf2owX/QWzIxaEQd7sjml4QiDpDhcZd+S5c7Dty2+ziGDxqUsPVPXdrMOQyb8vuJt6t4OjyD2R9eUc2y/mNAi16R4=")
     /// 必须与服务器环境变量 KAMI_APP_SECRET 完全一致
-    public static var appSecret = "zF4rwIbYpuPDFaf9JrvCUZVOZbroxuXted3S4QAs"   // 已预置，与 DEPLOY-VALUES.txt 一致
+    public static var appSecret = SecureString.decode("FNw1kvO0MQfnZSFboC+HEumUusm5NK0N/PZK+CssJY3WTko5B4MCKnUcUTH36wrMTRvizDueiTLE1hfZSlliVEPf9bw=")
     /// 启动校验超时（秒）——超时视为无网，直接退出
     public static var launchTimeout: TimeInterval = 8
     /// 心跳间隔（秒）

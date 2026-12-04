@@ -11,6 +11,17 @@ settings:
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
+    # ── 逆向防护（Release 生效）────────────────────────────
+    SWIFT_OPTIMIZATION_LEVEL: "-O"          # 开启优化，内联函数、删死代码
+    SWIFT_COMPILATION_MODE: "wholemodule"   # 全模块优化，跨文件内联
+    ENABLE_TESTABILITY: "NO"                # 关闭 @testable 符号导出
+    STRIP_INSTALLED_PRODUCT: "YES"          # 剥离安装产物符号
+    COPY_PHASE_STRIP: "YES"
+    DEPLOYMENT_POSTPROCESSING: "YES"
+    GCC_SYMBOLS_PRIVATE_EXTERN: "YES"       # C 符号默认私有
+    SWIFT_EMIT_LOC_STRINGS: "NO"            # 不生成字符串常量表
+    DEBUG_INFORMATION_FORMAT: "dwarf-with-dsym"
+    # ─────────────────────────────────────────────────────
 targets:
   YunX:
     type: application
