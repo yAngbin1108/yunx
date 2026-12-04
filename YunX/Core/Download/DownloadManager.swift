@@ -200,6 +200,8 @@ final class DownloadManager {
     func delete(_ id: UUID, removeFile: Bool = true) {
         tasks[id]?.cancel()
         tasks[id] = nil
+        ChunkedDownloader.shared.cancel(itemID: id)
+        try? FileManager.default.removeItem(at: Self.workDirectory.appendingPathComponent("parts-\(id.uuidString)"))
         if removeFile, let item = items.first(where: { $0.id == id }), let url = localURL(item) {
             try? FileManager.default.removeItem(at: url)
         }
@@ -264,7 +266,40 @@ final class DownloadManager {
         persist()
     }
 
+    /// 下载单个文件：优先多连接分片（提速），不支持 Range 时回退单流；直链过期自动重新取链。
     private func runFile(_ item: DownloadItem) async throws -> URL {
+        let id = item.id
+        let temp = Self.workDirectory.appendingPathComponent(id.uuidString)
+        var refreshAttempts = 0
+        while true {
+            let cur = items.first(where: { $0.id == id }) ?? item
+            do {
+                try await ChunkedDownloader.shared.download(itemID: id, url: cur.url, headers: cur.headers, destination: temp,
+                                                            connections: Self.connections(for: cur)) { [weak self] received, total in
+                    Task { @MainActor in self?.progress(id, received: received, total: total) }
+                }
+                return temp
+            } catch ChunkedDownloader.ChunkedError.rangeNotSupported {
+                // 服务器不支持 Range：回退单流整文件
+                return try await runSingleStream(cur)
+            } catch let ce as ChunkedDownloader.ChunkedError {
+                if case .http(let s) = ce, Self.linkExpired(s), refreshAttempts < 2, let fresh = await refreshLink(cur) {
+                    refreshAttempts += 1
+                    update(id) { $0.url = fresh.url; $0.headers = fresh.headers; $0.receivedBytes = 0 }
+                    continue
+                }
+                throw ce
+            }
+        }
+    }
+
+    /// 每文件连接数上限：迅雷 CDN 对单文件并发 Range 有阈值（约 8），超过会退化成 200 整文件
+    static func connections(for item: DownloadItem) -> Int {
+        item.platformRaw == SharePlatform.xunlei.rawValue ? 8 : 32
+    }
+
+    /// 单流下载（服务器不支持 Range 时回退）：带 403/412 自动重新取链
+    private func runSingleStream(_ item: DownloadItem) async throws -> URL {
         let id = item.id
         let temp = Self.workDirectory.appendingPathComponent(id.uuidString)
         var refreshAttempts = 0
