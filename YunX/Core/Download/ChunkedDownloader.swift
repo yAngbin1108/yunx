@@ -3,16 +3,19 @@
 // 网盘 CDN 是按连接限速的：单连接通常只有 40~80KB/s，个别连接落在慢节点只有 3~7KB/s。
 // 所以单流 URLSessionDownloadTask 永远卡在几百 KB/s。必须多开连接、按 Range 分段并行才能跑满带宽。
 //
+// 关键点：每个分片用 URLSessionDataTask **边下边写盘**（不是下完才落盘）。
+//   → 暂停/断开时，已下载的字节全部保留在 part 文件里，恢复时从断点续传，绝不从头再来。
+//
 // 设计：
 //  - Range:0-0 探测总长与是否支持分片；不支持则抛 rangeNotSupported 由上层回退单流；
 //  - 按文件大小切分片（单片≥256KB，数量随大小/连接数自适应，封顶 512）；
-//  - 每个分片单独一个 URLSessionDownloadTask 下到 part_i，最后顺序拼接；
-//  - 天然断点续传：已完整的分片（part_i 大小==预期）直接跳过；
-//  - 单分片失败指数退避重试；403/412 等状态透传给上层触发重新取链。
+//  - 每个分片单独一个 dataTask 流式写入 part_i，最后顺序拼接；
+//  - 天然断点续传：part_i 已有若干字节就从「起点+已有字节」继续请求；
+//  - 403/412 等状态透传给上层触发重新取链。
 import Foundation
 import UIKit
 
-final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
+final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
     static let shared = ChunkedDownloader()
 
     enum ChunkedError: LocalizedError {
@@ -26,7 +29,6 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
             case .incomplete: return "分片数据不完整"
             }
         }
-        /// 不可重试的错误（换链接才行 / 回退单流），分片层不再重试直接上抛
         var isFatal: Bool {
             switch self { case .http, .rangeNotSupported: return true; case .incomplete: return false }
         }
@@ -62,7 +64,6 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
         func finish(_ expected: Int64) {
             lock.lock(); completedBytes += expected; let t = report(); lock.unlock(); progress(t, total)
         }
-        /// 分片索引 → 结束状态（nil = 成功）
         var results: [Int: Error] = [:]
         func setResult(_ i: Int, _ e: Error?) { lock.lock(); results[i] = e ?? NopError(); lock.unlock() }
         func result(_ i: Int) -> Error? {
@@ -77,14 +78,19 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
         let ctx: Ctx
         let index: Int
         let partURL: URL
-        let expected: Int64
-        var task: URLSessionDownloadTask?
+        let start: Int64
+        let end: Int64
+        let resumeOffset: Int64     // 本次请求前已写入的字节
+        var fileHandle: FileHandle?
+        var written: Int64 = 0      // 本次写入的增量
         var responseError: Error?
-        /// 续传起点之前已写入的字节数（本次 Range 从 start+resumeOffset 开始）
-        var resumeOffset: Int64 = 0
-        init(ctx: Ctx, index: Int, partURL: URL, expected: Int64) {
-            self.ctx = ctx; self.index = index; self.partURL = partURL; self.expected = expected
+        var task: URLSessionDataTask?
+        init(ctx: Ctx, index: Int, partURL: URL, start: Int64, end: Int64, resumeOffset: Int64) {
+            self.ctx = ctx; self.index = index; self.partURL = partURL
+            self.start = start; self.end = end; self.resumeOffset = resumeOffset
         }
+        var expected: Int64 { end - start + 1 }
+        var totalWritten: Int64 { resumeOffset + written }
     }
 
     private var session: URLSession!
@@ -94,19 +100,17 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
 
     private override init() {
         super.init()
-        // 用 default 会话：background 会话会无视 httpMaximumConnectionsPerHost，
-        // 同域实际只开少数几条连接，多分片会排队退化到几百 KB/s。
-        // 后台继续下载改用 beginBackgroundTask 申请后台时间（见 BackgroundKeeper）。
+        // default 会话：background 会话会无视 httpMaximumConnectionsPerHost，同域只开少数连接 → 掉速。
+        // 后台继续下载用 beginBackgroundTask 申请时间（见下）。
         let cfg = URLSessionConfiguration.default
         cfg.httpShouldSetCookies = false
         cfg.httpCookieAcceptPolicy = .never
-        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForRequest = 60
         cfg.timeoutIntervalForResource = 7 * 24 * 3600
-        cfg.httpMaximumConnectionsPerHost = 256   // 关键：默认同域只有 6 条并发连接，必须放开
+        cfg.httpMaximumConnectionsPerHost = 256   // 默认同域仅 6 条并发，必须放开
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }
-
 
     // MARK: 探测 / 下载入口
 
@@ -126,7 +130,6 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
         return (len, false)
     }
 
-    /// Content-Range 形如 "bytes 0-0/12345" → 12345
     static func parseTotal(_ contentRange: String) -> Int64? {
         guard let slash = contentRange.lastIndex(of: "/") else { return nil }
         return Int64(contentRange[contentRange.index(after: slash)...].trimmingCharacters(in: .whitespaces))
@@ -164,7 +167,7 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
             ranges.append((start, end))
             let expected = end - start + 1
             let part = workDir.appendingPathComponent("part_\(i).bin")
-            if let sz = (try? FileManager.default.attributesOfItem(atPath: part.path)[.size]) as? Int64, sz == expected {
+            if let sz = (try? FileManager.default.attributesOfItem(atPath: part.path)[.size]) as? Int64, sz >= expected {
                 done += expected
             }
         }
@@ -192,6 +195,7 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
             try Self.concat(chunkCount: chunkCount, workDir: workDir, destination: destination)
         } catch {
             lock.lock(); contexts[itemID] = nil; lock.unlock()
+            endBackgroundTask()
             throw error
         }
         try? FileManager.default.removeItem(at: workDir)
@@ -203,14 +207,13 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
                             workDir: URL, ctx: Ctx) async throws {
         let partURL = workDir.appendingPathComponent("part_\(index).bin")
         let expected = end - start + 1
-        if let sz = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size]) as? Int64, sz == expected {
-            ctx.finish(expected)
+        // 已经下完的分片（在 performDownload 里已计入 done）直接跳过
+        if let sz = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size]) as? Int64, sz >= expected {
             return
         }
         var attempt = 0
         while true {
             if Task.isCancelled { throw CancellationError() }
-            // 只有「服务器未返回可用数据」才清空重来；普通网络中断由下面的断点续传接着下
             do {
                 try await runChunk(index: index, url: url, headers: headers, start: start, end: end, partURL: partURL, ctx: ctx)
                 if let e = ctx.result(index) {
@@ -218,21 +221,22 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
                     throw e
                 }
                 let sz = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size]) as? Int64 ?? 0
-                if sz == expected { ctx.finish(expected); return }
-                // 拿到了一部分：保留，下一轮从断点继续（不删、不归零）
-                if sz < expected { throw ChunkedError.incomplete }
-                // 比预期大（CDN 多给）：截断到预期长度
-                let fh = try FileHandle(forWritingTo: partURL)
-                try fh.truncate(atOffset: UInt64(expected)); try? fh.close()
-                ctx.finish(expected)
-                return
+                if sz >= expected {
+                    if sz > expected {   // CDN 多给：截断
+                        let fh = try FileHandle(forWritingTo: partURL)
+                        try fh.truncate(atOffset: UInt64(expected)); try? fh.close()
+                    }
+                    ctx.finish(expected)
+                    return
+                }
+                throw ChunkedError.incomplete   // 拿到一部分：保留，下一轮从断点续
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 if (error as? ChunkedError)?.isFatal == true { throw error }
                 attempt += 1
-                if attempt >= 4 { throw error }
-                // 断点续传：保留已写入字节，下一轮的 Range 起点顺延
+                if attempt >= 5 { throw error }
+                // 断点续传：已写入字节保留在 part 文件里，下一轮 Range 起点顺延
                 try? await Task.sleep(nanoseconds: UInt64(attempt) * 400_000_000)
             }
         }
@@ -241,24 +245,33 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
     private func runChunk(index: Int, url: String, headers: [String: String], start: Int64, end: Int64,
                           partURL: URL, ctx: Ctx) async throws {
         guard let u = URL(string: url) else { throw ChunkedError.incomplete }
-        // 断点续传：已有 part 的字节保留，Range 起点顺延
-        let have = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size]) as? Int64 ?? 0
-        if have >= end - start + 1 { return }
+        let expected = end - start + 1
+        // 已有字节（断点续传）
+        let have = min((try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size]) as? Int64 ?? 0, expected)
+        if have >= expected { return }
         let from = start + have
+
+        if !FileManager.default.fileExists(atPath: partURL.path) {
+            FileManager.default.createFile(atPath: partURL.path, contents: nil)
+        }
+        let fh = try FileHandle(forWritingTo: partURL)
+        try fh.seekToEnd()
+
         var req = URLRequest(url: u, timeoutInterval: 60)
         headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
         req.setValue("bytes=\(from)-\(end)", forHTTPHeaderField: "Range")
-        let handler = Handler(ctx: ctx, index: index, partURL: partURL, expected: end - start + 1)
-        handler.resumeOffset = have
-        let task = session.downloadTask(with: req)
+
+        let handler = Handler(ctx: ctx, index: index, partURL: partURL, start: start, end: end, resumeOffset: have)
+        handler.fileHandle = fh
+        let task = session.dataTask(with: req)
         handler.task = task
         lock.lock(); handlers[task.taskIdentifier] = handler; lock.unlock()
         task.resume()
-        // 只等「这一片」结束，绝不能等整个文件（否则 32 个 worker 互相等待 → 退化成串行）
         try await waitForTask(task.taskIdentifier, ctx: ctx)
+        try? fh.close()
     }
 
-    /// 等到指定任务结束（或整体被取消）
+    /// 只等「这一片」结束，绝不能等整个文件（否则 32 个 worker 互相等待 → 退化成串行）
     private func waitForTask(_ taskID: Int, ctx: Ctx) async throws {
         while true {
             if Task.isCancelled { throw CancellationError() }
@@ -268,26 +281,9 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
             lock.unlock()
             if cancelled { throw CancellationError() }
             if !alive { return }
-            // 后台时申请更多执行时间，避免系统在下载途中挂起 App 掐断连接
             if UIApplication.shared.applicationState != .active { beginBackgroundTaskIfNeeded() }
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-    }
-
-    /// 后台下载保护：进入后台时申请额外执行时间，避免 App 挂起后分片连接被直接掐断
-    private var bgTask: UIBackgroundTaskIdentifier = .invalid
-    func beginBackgroundTaskIfNeeded() {
-        lock.lock()
-        guard bgTask == .invalid else { lock.unlock(); return }
-        lock.unlock()
-        let id = UIApplication.shared.beginBackgroundTask(withName: "YunX.Download") { [weak self] in
-            self?.endBackgroundTask()
-        }
-        lock.lock(); bgTask = id; lock.unlock()
-    }
-    func endBackgroundTask() {
-        lock.lock(); let id = bgTask; bgTask = .invalid; lock.unlock()
-        if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
     }
 
     /// 取消某任务的所有在飞分片（暂停 / 删除时调用）
@@ -298,6 +294,23 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
         let tasks = handlers.values.filter { $0.ctx === ctx }.compactMap { $0.task }
         lock.unlock()
         tasks.forEach { $0.cancel() }
+    }
+
+    // MARK: 后台执行时间
+
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    func beginBackgroundTaskIfNeeded() {
+        lock.lock()
+        if bgTask != .invalid { lock.unlock(); return }
+        lock.unlock()
+        let id = UIApplication.shared.beginBackgroundTask(withName: "YunX.Download") { [weak self] in
+            self?.endBackgroundTask()
+        }
+        lock.lock(); bgTask = id; lock.unlock()
+    }
+    func endBackgroundTask() {
+        lock.lock(); let id = bgTask; bgTask = .invalid; lock.unlock()
+        if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
     }
 
     // MARK: 分片规划 / 拼接
@@ -333,45 +346,43 @@ final class ChunkedDownloader: NSObject, URLSessionDownloadDelegate {
     }
 }
 
-// MARK: - URLSessionDownloadDelegate
+// MARK: - URLSession 数据代理（流式写盘）
+
+private extension ChunkedDownloader {
+    func handler(for taskId: Int) -> Handler? { lock.lock(); defer { lock.unlock() }; return handlers[taskId] }
+}
 
 extension ChunkedDownloader {
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        lock.lock(); let h = handlers[downloadTask.taskIdentifier]; lock.unlock()
-        h?.ctx.setActive(downloadTask.taskIdentifier, (h?.resumeOffset ?? 0) + totalBytesWritten)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        lock.lock(); let h = handlers[downloadTask.taskIdentifier]; lock.unlock()
-        guard let h else { return }
-        if let http = downloadTask.response as? HTTPURLResponse {
-            if http.statusCode == 200 {
-                // 服务器忽略了 Range（返回整文件），交由上层回退单流
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let h = handler(for: dataTask.taskIdentifier) else { completionHandler(.cancel); return }
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 200 && (h.start > 0 || h.resumeOffset > 0) {
+                // 让 Range，却回整文件（从 0 开始）：服务器/中间层不支持分段，回退单流
                 h.responseError = ChunkedError.rangeNotSupported
-                return
+                completionHandler(.cancel); return
             }
             if !(200..<300).contains(http.statusCode) {
                 h.responseError = ChunkedError.http(http.statusCode)
-                return
+                completionHandler(.cancel); return
             }
         }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let h = handler(for: dataTask.taskIdentifier), let fh = h.fileHandle else { return }
+        // 不写出分片边界（CDN 偶尔多给）
+        let remaining = h.expected - h.written
+        guard remaining > 0 else { return }
+        let payload = data.count > Int(remaining) ? data.prefix(Int(remaining)) : data
         do {
-            let fm = FileManager.default
-            if h.resumeOffset > 0, fm.fileExists(atPath: h.partURL.path) {
-                // 续传：把本次拿到的数据追加到已有 part 后面
-                let inp = try FileHandle(forReadingFrom: location)
-                defer { try? inp.close() }
-                let out = try FileHandle(forWritingTo: h.partURL)
-                defer { try? out.close() }
-                try out.seekToEnd()
-                while let d = try inp.read(upToCount: 1 << 20), !d.isEmpty { try out.write(contentsOf: d) }
-            } else {
-                try? fm.removeItem(at: h.partURL)
-                try fm.moveItem(at: location, to: h.partURL)
-            }
+            try fh.write(contentsOf: payload)
+            h.written += Int64(payload.count)
+            h.ctx.setActive(dataTask.taskIdentifier, h.totalWritten)
         } catch {
             h.responseError = error
+            dataTask.cancel()
         }
     }
 
@@ -380,8 +391,8 @@ extension ChunkedDownloader {
         let h = handlers.removeValue(forKey: task.taskIdentifier)
         lock.unlock()
         guard let h else { return }
+        try? h.fileHandle?.close()
         h.ctx.dropActive(task.taskIdentifier)
-        // 该分片结束：把最终状态记到 ctx（runChunk 侧按体积校验）
         var err = error
         if let e = error as? URLError, e.code == .cancelled { err = CancellationError() }
         if err == nil, let re = h.responseError { err = re }
