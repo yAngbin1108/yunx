@@ -1,0 +1,471 @@
+//
+//  LicenseSDK.swift
+//  卡密验证 SDK —— 直接编译进主程序（免越狱 / 免巨魔）
+//
+//  设计要点
+//  1) 一机一码：指纹 = SHA256(Keychain 持久 UUID + IDFV + 机型 + BundleID)
+//     Keychain 项在删除 App 重装后仍保留 → 重装不掉授权；换机则指纹变化 → 服务端拒绝。
+//  2) 严格联网：启动时同步阻塞校验（默认 8s 超时），失败直接 exit(0)；
+//     运行期每 5 分钟心跳，连续失败即退出 → 断网/封禁立即失效。
+//  3) 删不掉的验证模块：核心资源用「全局核心密钥」AES-256-GCM 加密后再打进 ipa，
+//     核心密钥只有验签通过才由服务器下发，且在内存中才存在。
+//     别人把校验代码 NOP 掉、或把本文件从工程里删掉，就拿不到 coreKey，
+//     核心功能无法解密 → 直接走 terminate()，表现为闪退。
+//  4) 反调试 / 反注入 / 完整性自校验，命中即退出。
+//
+//  接入：AppDelegate 第一行调用 LicenseGate.shared.bootstrapOrDie()
+//
+
+import Foundation
+import UIKit
+import CryptoKit
+import Security
+
+// MARK: - 配置（改成你自己的）
+public struct LicenseConfig {
+    /// 服务端地址（Cloudflare Workers / VPS 均可）
+    public static var apiBase = "https://kami-license.yunx.workers.dev"   // TODO: 换成你的 Worker 域名
+    /// 必须与服务器环境变量 KAMI_APP_SECRET 完全一致
+    public static var appSecret = "zF4rwIbYpuPDFaf9JrvCUZVOZbroxuXted3S4QAs"   // 已预置，与 DEPLOY-VALUES.txt 一致
+    /// 启动校验超时（秒）——超时视为无网，直接退出
+    public static var launchTimeout: TimeInterval = 8
+    /// 心跳间隔（秒）
+    public static var heartbeatInterval: TimeInterval = 300
+    /// 心跳连续失败多少次后退出（0 = 第一次失败就退出）
+    public static var heartbeatMaxFailures = 1
+    /// 本地已通过校验后，允许的离线秒数（0 = 每次启动都必须联网）
+    public static var offlineGrace: TimeInterval = 0
+    /// 退出方式：true = abort()（带崩溃日志，更难被"静默跳过"）
+    public static var abortOnFail = true
+    /// 是否开启反调试/反注入检测（上架 App Store 前请关掉）
+    public static var antiDebug = true
+    /// 已验证通过的辅助存储 key（勿改）
+    static let kToken = "lic.tok"
+    static let kCode  = "lic.code"
+    static let kLastOK = "lic.lastok"
+    static let kDevUUID = "lic.devid"
+}
+
+// MARK: - 错误
+public enum LicenseError: LocalizedError {
+    case network(String)
+    case rejected(code: String, msg: String)
+    case tampered(String)
+    case coreKeyMissing
+
+    public var errorDescription: String? {
+        switch self {
+        case .network(let s): return "网络异常：\(s)"
+        case .rejected(_, let m): return m
+        case .tampered(let s): return s
+        case .coreKeyMissing: return "核心模块加载失败"
+        }
+    }
+}
+
+// MARK: - 授权信息
+public struct LicenseInfo {
+    public let code: String
+    public let expiresAt: Int          // 0 = 永久
+    public let remainSeconds: Int      // -1 = 永久
+    public let coreKey: SymmetricKey   // 解密核心资源用
+}
+
+// MARK: - 主入口
+public final class LicenseGate {
+
+    public static let shared = LicenseGate()
+    private init() {}
+
+    private let queue = DispatchQueue(label: "license.gate", qos: .userInitiated)
+    private var heartbeatTimer: DispatchSourceTimer?
+    private var heartbeatFailures = 0
+    public private(set) var info: LicenseInfo?
+    public private(set) var isActivated = false
+    private var coreKeyCache: SymmetricKey?
+
+    // MARK: 启动入口（在 AppDelegate 第一行调用）
+    /// 同步阻塞：通过返回 true，否则直接退出进程（用户看到的就是闪退）
+    @discardableResult
+    public func bootstrapOrDie() -> Bool {
+        if LicenseConfig.antiDebug, AntiTamper.isCompromised() {
+            die("运行环境异常")
+        }
+        // 已有有效 token + 在宽限期内 → 允许离线启动
+        if let tok = Store.get(LicenseConfig.kToken),
+           let code = Store.get(LicenseConfig.kCode),
+           let last = Store.getDouble(LicenseConfig.kLastOK),
+           LicenseConfig.offlineGrace > 0,
+           Date().timeIntervalSince1970 - last <= LicenseConfig.offlineGrace,
+           let key = try? unwrapCoreKey(code: code) {
+            coreKeyCache = key
+            self.info = LicenseInfo(code: code, expiresAt: 0, remainSeconds: -1, coreKey: key)
+            isActivated = true
+            startHeartbeat(token: tok)
+            return true
+        }
+        // 严格模式：必须联网校验
+        guard let code = Store.get(LicenseConfig.kCode) ?? ActivationStore.lastInput, !code.isEmpty else {
+            return false          // 没有卡密 → 让 UI 显示激活页（不是闪退）
+        }
+        do {
+            let r = try verifySync(code: code, timeout: LicenseConfig.launchTimeout)
+            apply(r, code: code)
+            return true
+        } catch {
+            die((error as? LicenseError)?.errorDescription ?? "\(error)")
+        }
+    }
+
+    // MARK: 激活（UI 调用）
+    public func activate(code: String, completion: @escaping (Result<LicenseInfo, LicenseError>) -> Void) {
+        queue.async {
+            do {
+                let r = try self.verifySync(code: code.uppercased().trimmingCharacters(in: .whitespacesAndNewlines),
+                                            timeout: LicenseConfig.launchTimeout)
+                Store.set(LicenseConfig.kCode, code.uppercased().trimmingCharacters(in: .whitespacesAndNewlines))
+                DispatchQueue.main.async {
+                    self.apply(r, code: code)
+                    completion(.success(self.info!))
+                }
+            } catch let e as LicenseError {
+                DispatchQueue.main.async { completion(.failure(e)) }
+            } catch {
+                DispatchQueue.main.async { completion(.failure(.network(error.localizedDescription))) }
+            }
+        }
+    }
+
+    private func apply(_ r: VerifyResponse, code: String) {
+        Store.set(LicenseConfig.kToken, r.token)
+        Store.set(LicenseConfig.kCode, code)
+        Store.setDouble(LicenseConfig.kLastOK, Date().timeIntervalSince1970)
+        if let pk = r.payload_key { Store.set("lic.pk", pk); unwrapPayloadCache[code] = pk }
+        let ck = r.payload_key.flatMap { try? unwrapCoreKey(code: code, payloadB64: $0) }
+        coreKeyCache = ck
+        info = LicenseInfo(code: code, expiresAt: r.expiresAt, remainSeconds: r.remain,
+                           coreKey: ck ?? SymmetricKey(size: .bits256))
+        isActivated = true
+        startHeartbeat(token: r.token)
+    }
+
+    // MARK: 心跳
+    private func startHeartbeat(token: String) {
+        heartbeatTimer?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + LicenseConfig.heartbeatInterval,
+                   repeating: LicenseConfig.heartbeatInterval)
+        t.setEventHandler { [weak self] in self?.heartbeat(token: token) }
+        t.resume()
+        heartbeatTimer = t
+    }
+
+    private func heartbeat(token _: String) {
+        // 每次心跳都读取最新 token（续期后会换新 token）
+        guard let code = Store.get(LicenseConfig.kCode),
+              let token = Store.get(LicenseConfig.kToken) else { die("会话丢失"); return }
+        do {
+            let r = try post("/api/v1/heartbeat", body: ["token": token,
+                                                        "device": Device.fingerprint,
+                                                        "bundle": Bundle.main.bundleIdentifier ?? ""],
+                             timeout: 6, signKey: code)
+            guard r.ok, let tok = r.token else {
+                heartbeatFailures += 1
+                if heartbeatFailures > LicenseConfig.heartbeatMaxFailures {
+                    die(r.msg ?? r.code ?? "心跳失败")
+                }
+                return
+            }
+            heartbeatFailures = 0
+            Store.set(LicenseConfig.kToken, tok)
+            Store.setDouble(LicenseConfig.kLastOK, Date().timeIntervalSince1970)
+            if let k = try? unwrapCoreKey(code: code) { coreKeyCache = k }
+        } catch {
+            heartbeatFailures += 1
+            if heartbeatFailures > LicenseConfig.heartbeatMaxFailures {
+                die("网络中断：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: 核心资源解密
+    /// 解密打包进 ipa 的加密资源 xxx.enc（AES-256-GCM，布局 nonce(12)|密文|tag(16)）
+    public func decryptResource(_ name: String) throws -> Data {
+        guard let key = coreKeyCache else { throw LicenseError.coreKeyMissing }
+        guard let url = Bundle.main.url(forResource: name, withExtension: "enc") else {
+            throw LicenseError.tampered("资源缺失：\(name).enc")
+        }
+        let blob = try Data(contentsOf: url)
+        return try Crypto.open(blob, key: key, aad: Data(name.utf8))
+    }
+
+    /// 解密后的代码（例如加密的 swift 片段/JSCore 脚本/图片资源）
+    public func loadProtectedString(_ name: String) throws -> String {
+        String(data: try decryptResource(name), encoding: .utf8) ?? ""
+    }
+
+    // MARK: 存活校验（分散埋点：即使有人 NOP 掉激活页，进主界面也会崩）
+    public func requireAlive() {
+        guard isActivated, coreKeyCache != nil else {
+            die("授权状态异常")
+        }
+        // 本地 token 过期且已超过宽限 → 直接退出（防止改系统时间）
+        if LicenseConfig.offlineGrace == 0,
+           let last = Store.getDouble(LicenseConfig.kLastOK),
+           Date().timeIntervalSince1970 - last > LicenseConfig.heartbeatInterval * 3 {
+            die("授权已过期")
+        }
+    }
+
+    // MARK: 退出
+    public func die(_ reason: String) -> Never {
+        NSLog("[License] ✗ %@", reason)
+        heartbeatTimer?.cancel()
+        Store.set("lic.lastfail", reason)
+        // 清掉内存中的密钥
+        coreKeyCache = nil
+        if LicenseConfig.abortOnFail {
+            abort()                       // 崩溃式闪退（有崩溃日志，防止静默跳过）
+        } else {
+            exit(0)                       // 静默退出
+        }
+    }
+
+    // MARK: 网络
+    private struct VerifyResponse: Decodable {
+        let ok: Bool?
+        let code: String?
+        let msg: String?
+        let token: String?
+        let expires_at: Int?
+        let remain_seconds: Int?
+        let payload_key: String?
+        var expiresAt: Int { expires_at ?? 0 }
+        var remain: Int { remain_seconds ?? 0 }
+    }
+
+    /// 解包服务器下发的核心密钥：AES.GCM.open(payload, HMAC(secret,"wrap|code|device"))
+    func unwrapCoreKey(code: String, payloadB64: String? = nil) throws -> SymmetricKey {
+        // 优先用本次下发的，其次内存缓存，最后用持久化的（离线宽限启动时用）
+        let stored = Store.get("lic.pk").flatMap { $0.isEmpty ? nil : $0 }
+        guard let b64 = payloadB64 ?? unwrapPayloadCache[code] ?? stored else { throw LicenseError.coreKeyMissing }
+        let wrap = Crypto.hmacSHA256(key: Data(LicenseConfig.appSecret.utf8),
+                                     msg: "wrap|\(code)|\(Device.fingerprint)")
+        let blob = Crypto.b64urlDecode(b64) ?? Data()
+        let plain = try Crypto.open(blob, key: SymmetricKey(data: wrap), aad: Data(code.utf8))
+        unwrapPayloadCache[code] = b64
+        return SymmetricKey(data: plain)
+    }
+    private var unwrapPayloadCache: [String: String] = [:]
+
+    private func verifySync(code: String, timeout: TimeInterval) throws -> VerifyResponse {
+        let r = try post("/api/v1/verify",
+                         body: ["key": code, "device": Device.fingerprint,
+                                "bundle": Bundle.main.bundleIdentifier ?? "",
+                                "model": Device.model, "ver": Device.appVersion],
+                         timeout: timeout, signKey: code)
+        guard r.ok == true, r.token != nil else {
+            throw LicenseError.rejected(code: r.code ?? "UNKNOWN", msg: r.msg ?? "验证失败")
+        }
+        // 先缓存 payload_key 再解包（VerifyResponse.coreKey 依赖它）
+        if let pk = r.payload_key { unwrapPayloadCache[code] = pk }
+        return r
+    }
+
+    private func post(_ path: String, body: [String: String],
+                      timeout: TimeInterval, signKey: String) throws -> VerifyResponse {
+        guard let url = URL(string: LicenseConfig.apiBase + path) else {
+            throw LicenseError.network("地址不合法")
+        }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(Device.appVersion, forHTTPHeaderField: "User-Agent")
+        let ts = String(Int(Date().timeIntervalSince1970))
+        let nonce = Crypto.randomHex(16)
+        let bundle = Bundle.main.bundleIdentifier ?? ""
+        let msg = "\(signKey)|\(Device.fingerprint)|\(ts)|\(nonce)|\(bundle)"
+        let sig = Crypto.hmacSHA256Hex(key: Data(LicenseConfig.appSecret.utf8), msg: msg)
+        req.setValue(ts, forHTTPHeaderField: "X-Timestamp")
+        req.setValue(nonce, forHTTPHeaderField: "X-Nonce")
+        req.setValue(sig, forHTTPHeaderField: "X-Sign")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        // 同步阻塞（在后台队列调用，不卡 UI 线程）
+        var result: Result<Data, Error>?
+        let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: req) { data, _, err in
+            if let err = err { result = .failure(err) }
+            else { result = .success(data ?? Data()) }
+            sem.signal()
+        }.resume()
+        if sem.wait(timeout: .now() + timeout + 1) == .timedOut {
+            throw LicenseError.network("请求超时")
+        }
+        guard let res = result else { throw LicenseError.network("无响应") }
+        switch res {
+        case .failure(let e): throw LicenseError.network(e.localizedDescription)
+        case .success(let d):
+            guard let r = try? JSONDecoder().decode(VerifyResponse.self, from: d) else {
+                throw LicenseError.network("响应解析失败")
+            }
+            return r
+        }
+    }
+}
+
+// MARK: - 设备指纹
+public enum Device {
+    /// 一机一码指纹：Keychain 持久 UUID（重装不丢）+ IDFV + 机型 + BundleID
+    public static var fingerprint: String {
+        var uuid = Store.get(LicenseConfig.kDevUUID)
+        if uuid == nil {
+            uuid = UUID().uuidString
+            Store.set(LicenseConfig.kDevUUID, uuid!)
+        }
+        let idfv = UIDevice.current.identifierForVendor?.uuidString ?? "-"
+        let raw = "\(uuid!)|\(idfv)|\(model)|\(Bundle.main.bundleIdentifier ?? "")"
+        return Crypto.sha256Hex(Data(raw.utf8))
+    }
+
+    public static var model: String {
+        var sys = utsname(); uname(&sys)
+        let m = withUnsafeBytes(of: &sys.machine) { Array($0) }
+        let s = String(decoding: m.prefix { $0 != 0 }, as: UTF8.self)
+        return s.isEmpty ? "unknown" : s      // 如 iPhone15,3
+    }
+
+    public static var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+        + "(" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1") + ")"
+    }
+}
+
+// MARK: - Keychain 持久存储
+enum Store {
+    private static let service = (Bundle.main.bundleIdentifier ?? "app") + ".license"
+
+    static func set(_ key: String, _ value: String) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: key]
+        SecItemDelete(q as CFDictionary)
+        var add = q
+        add[kSecValueData as String] = value.data(using: .utf8)!
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+        UserDefaults.standard.set(value, forKey: key)   // 双写，Keychain 异常时兜底
+    }
+
+    static func get(_ key: String) -> String? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: key,
+                                kSecReturnData as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+           let d = out as? Data, let s = String(data: d, encoding: .utf8) { return s }
+        return UserDefaults.standard.string(forKey: key)
+    }
+
+    static func setDouble(_ key: String, _ v: Double) { set(key, String(v)) }
+    static func getDouble(_ key: String) -> Double? { get(key).flatMap(Double.init) }
+}
+
+/// 卡密输入框最近一次输入（激活页会写这里）
+public enum ActivationStore {
+    public static var lastInput: String? {
+        get { UserDefaults.standard.string(forKey: "lic.input") }
+        set { UserDefaults.standard.set(newValue, forKey: "lic.input") }
+    }
+}
+
+// MARK: - 加密工具
+public enum Crypto {
+    static func hmacSHA256(key: Data, msg: String) -> Data {
+        let k = SymmetricKey(data: key)
+        return Data(HMAC<SHA256>.authenticationCode(for: Data(msg.utf8), using: k))
+    }
+    static func hmacSHA256Hex(key: Data, msg: String) -> String {
+        hmacSHA256(key: key, msg: msg).map { String(format: "%02x", $0) }.joined()
+    }
+    static func sha256Hex(_ d: Data) -> String {
+        SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
+    }
+    static func randomHex(_ n: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: n)
+        _ = SecRandomCopyBytes(kSecRandomDefault, n, &bytes)
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+    static func b64urlDecode(_ s: String) -> Data? {
+        var t = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while t.count % 4 != 0 { t += "=" }
+        return Data(base64Encoded: t)
+    }
+    /// 解密 nonce(12)|密文|tag(16)
+    static func open(_ blob: Data, key: SymmetricKey, aad: Data) throws -> Data {
+        guard blob.count > 28 else { throw LicenseError.tampered("密文损坏") }
+        let nonce = blob.prefix(12)
+        let body = blob.dropFirst(12)
+        let ct = body.dropLast(16)
+        let tag = body.suffix(16)
+        let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce),
+                                        ciphertext: ct, tag: tag)
+        return try AES.GCM.open(box, using: key, authenticating: aad)
+    }
+    /// 加密（打包工具端使用，客户端一般用不到）
+    static func seal(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
+        let box = try AES.GCM.seal(plain, using: key, authenticating: aad)
+        return box.nonce.withUnsafeBytes { Data($0) } + box.ciphertext + box.tag
+    }
+}
+
+// MARK: - 反调试 / 反注入 / 环境检测
+enum AntiTamper {
+    static func isCompromised() -> Bool {
+        if isDebuggerAttached() { return true }
+        if hasSuspiciousEnv() { return true }
+        if hasSuspiciousPorts() { return true }
+        if FileManager.default.fileExists(atPath: "/var/lib/dpkg/info/mobilesubstrate.md5") { return true }
+        // 校验自身资源完整性：核心加密资源缺失 = 被"剥离"
+        if Bundle.main.url(forResource: "core", withExtension: "enc") == nil { return true }
+        return false
+    }
+
+    private static func isDebuggerAttached() -> Bool {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        let r = sysctl(&name, UInt32(name.count), &info, &size, nil, 0)
+        return r == 0 && (info.kp_proc.p_flag & P_TRACED) != 0
+    }
+
+    private static func hasSuspiciousEnv() -> Bool {
+        let keys = ["DYLD_INSERT_LIBRARIES", "DYLD_FRAMEWORK_PATH", "_MSSafeMode", "SSH_AUTH_SOCK"]
+        return keys.contains { ProcessInfo.processInfo.environment[$0] != nil }
+    }
+
+    private static func hasSuspiciousPorts() -> Bool {
+        // Frida 默认端口 27042/27043
+        for port in [27042, 27043] {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            if fd < 0 { continue }
+            defer { close(fd) }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = in_port_t(UInt16(port).bigEndian)
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            var tv = timeval(tv_sec: 0, tv_usec: 80000)
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            let ok = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                }
+            }
+            if ok { return true }
+        }
+        return false
+    }
+}

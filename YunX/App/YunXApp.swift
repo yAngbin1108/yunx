@@ -13,7 +13,8 @@ struct YunXApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            // 卡密授权门：启动校验 → 未激活显示激活页 → 已激活进主界面
+            LicenseRootView()
                 .environment(settings)
                 .environment(accounts)
                 .environment(downloads)
