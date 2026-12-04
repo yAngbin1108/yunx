@@ -34,14 +34,6 @@ struct YunXApp: App {
 
 enum AppTab: Hashable { case resolve, accounts, downloads, settings }
 
-extension YunXApp {
-    /// 后台下载完成时系统唤醒 App（后台 URLSession 的事件入口）
-    @MainActor
-    static func handleBackgroundEvents(_ completion: @escaping () -> Void) {
-        ChunkedDownloader.shared.handleEventsForBackground(completion)
-    }
-}
-
 @MainActor
 @Observable
 final class AppRouter {
