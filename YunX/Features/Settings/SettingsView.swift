@@ -59,12 +59,15 @@ struct SettingsView: View {
                     Stepper(value: $settings.maxConcurrent, in: 1...6) {
                         LabeledContent("同时下载", value: "\(settings.maxConcurrent) 个")
                     }
+                    Stepper(value: $settings.connections, in: 4...64, step: 4) {
+                        LabeledContent("每文件连接数", value: "\(settings.connections) 路")
+                    }
                     Toggle("完成后自动存入相册", isOn: $settings.autoSaveToPhotos)
                     LabeledContent("保存位置", value: "文件 › 我的 iPhone › 云析")
                 } header: {
                     Text("下载")
                 } footer: {
-                    Text("图片和视频开启自动存入相册后，下载完成会同时保存一份到系统相册。")
+                    Text("每文件连接数越多越快（网盘 CDN 按连接限速），但太大可能触发风控；迅雷自动限制为 8 路。完成自动存入相册后，图片和视频会同时保存一份到系统相册。")
                 }
 
                 Section("解析") {

@@ -74,6 +74,8 @@ final class DownloadManager {
     @ObservationIgnored var autoSaveToPhotos: @MainActor () -> Bool = { false }
     /// 直链过期重新取链时用来获取对应平台的账号 Cookie（由 App 注入）
     @ObservationIgnored var cookieProvider: @MainActor (SharePlatform) -> String = { _ in "" }
+    /// 设置在页面里改动后同步（含连接数）
+    @ObservationIgnored var onSettingsChanged: @MainActor () -> Void = {}
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var lastTick: [UUID: (time: Date, bytes: Int64)] = [:]
     @ObservationIgnored private let stateFile: URL
@@ -295,7 +297,7 @@ final class DownloadManager {
 
     /// 每文件连接数上限：迅雷 CDN 对单文件并发 Range 有阈值（约 8），超过会退化成 200 整文件
     static func connections(for item: DownloadItem) -> Int {
-        item.platformRaw == SharePlatform.xunlei.rawValue ? 8 : 32
+        item.platformRaw == SharePlatform.xunlei.rawValue ? 8 : ConnectionsStore.value
     }
 
     /// 单流下载（服务器不支持 Range 时回退）：带 403/412 自动重新取链
@@ -441,6 +443,8 @@ final class DownloadManager {
             $0.resumeData = nil
         }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        // 成功落盘后再清分片目录（暂停时保留，保证断点续传）
+        try? FileManager.default.removeItem(at: Self.workDirectory.appendingPathComponent("parts-\(id.uuidString)"))
         let kind = item.fileKind
         if autoSaveToPhotos(), kind == .image || kind == .video {
             Task { try? await PhotoSaver.save(destination, kind: kind) }

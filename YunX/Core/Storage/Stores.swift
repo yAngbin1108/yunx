@@ -155,6 +155,7 @@ final class SettingsStore {
     private var storedAccent: AccentTheme
     private var storedAppearance: AppearanceMode
     private var storedMaxConcurrent: Int
+    private var storedConnections: Int
     private var storedClipboardDetect: Bool
     private var storedAutoSaveToPhotos: Bool
     private var storedHasSeenNotice: Bool
@@ -170,6 +171,11 @@ final class SettingsStore {
     var maxConcurrent: Int {
         get { storedMaxConcurrent }
         set { storedMaxConcurrent = newValue; defaults.set(newValue, forKey: "maxConcurrent") }
+    }
+    /// 每个文件的分片并发连接数（越大越快，但太大会触发 CDN 风控）
+    var connections: Int {
+        get { storedConnections }
+        set { storedConnections = newValue; defaults.set(newValue, forKey: "connections") }
     }
     var clipboardDetect: Bool {
         get { storedClipboardDetect }
@@ -190,6 +196,8 @@ final class SettingsStore {
         storedAppearance = AppearanceMode(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         let stored = defaults.integer(forKey: "maxConcurrent")
         storedMaxConcurrent = stored == 0 ? 3 : stored
+        let storedConn = defaults.integer(forKey: "connections")
+        storedConnections = storedConn == 0 ? 32 : storedConn
         storedClipboardDetect = defaults.object(forKey: "clipboardDetect") as? Bool ?? true
         storedAutoSaveToPhotos = defaults.bool(forKey: "autoSaveToPhotos")
         storedHasSeenNotice = defaults.bool(forKey: "hasSeenNotice")

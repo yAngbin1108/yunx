@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct YunXApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var settings = SettingsStore()
     @State private var accounts = AccountStore()
     @State private var downloads = DownloadManager()
@@ -24,12 +25,22 @@ struct YunXApp: App {
                     downloads.maxConcurrent = { [settings] in settings.maxConcurrent }
                     downloads.autoSaveToPhotos = { [settings] in settings.autoSaveToPhotos }
                     downloads.cookieProvider = { [accounts] platform in accounts.cookie(.drive(platform)) }
+                    ConnectionsStore.value = settings.connections
+                    downloads.onSettingsChanged = { [settings] in ConnectionsStore.value = settings.connections }
                 }
         }
     }
 }
 
 enum AppTab: Hashable { case resolve, accounts, downloads, settings }
+
+extension YunXApp {
+    /// 后台下载完成时系统唤醒 App（后台 URLSession 的事件入口）
+    @MainActor
+    static func handleBackgroundEvents(_ completion: @escaping () -> Void) {
+        ChunkedDownloader.shared.handleEventsForBackground(completion)
+    }
+}
 
 @MainActor
 @Observable
