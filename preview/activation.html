@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>激活页预览</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#05070a;font:14px/1.5 -apple-system,"PingFang SC",sans-serif;color:#fff;
+     min-height:100vh;display:flex;flex-direction:column;align-items:center;overflow-x:hidden}
+.glow{position:fixed;width:320px;height:320px;border-radius:50%;background:rgba(59,130,246,.22);
+      filter:blur(90px);top:-8%;right:-10%;pointer-events:none}
+.wrap{width:100%;max-width:390px;padding:34px 22px 40px;position:relative;z-index:1}
+.head{text-align:center;margin-bottom:30px}
+.icon{width:88px;height:88px;margin:0 auto 14px;border-radius:24px;display:flex;align-items:center;justify-content:center;
+      background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);
+      backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);font-size:38px}
+h1{font-size:28px;font-weight:700;margin:0 0 8px}
+.sub{font-size:14px;color:rgba(255,255,255,.6);line-height:1.5;margin:0}
+.card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);
+      border-radius:22px;padding:20px;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+.field{background:rgba(255,255,255,.06);border:1.5px solid rgba(59,130,246,.8);border-radius:14px;
+       padding:16px 18px;font:600 20px/1 ui-monospace,Menlo,monospace;text-align:center;
+       color:rgba(255,255,255,.35);margin-bottom:16px}
+.btn{width:100%;height:54px;border:0;border-radius:14px;color:#fff;font:600 17px/1 inherit;
+     background:linear-gradient(90deg,#3b82f6,#22d3ee);opacity:.55;margin-bottom:14px}
+.devcode{text-align:center;font:12px ui-monospace,Menlo,monospace;color:rgba(255,255,255,.45)}
+/* ↓↓↓ 新增的 QQ 群胶囊 ↓↓↓ */
+.qqwrap{text-align:center;margin-top:26px}
+.qq{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border-radius:999px;
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+.qq svg{width:12px;height:12px;fill:#22d3ee;opacity:.9}
+.qq span{font:500 13px ui-monospace,Menlo,monospace;color:rgba(255,255,255,.65)}
+.tip{text-align:center;font-size:11px;color:rgba(255,255,255,.25);line-height:1.6;margin-top:14px}
+.note{max-width:390px;margin:8px 22px 30px;padding:12px 14px;border-radius:12px;
+      background:rgba(34,211,238,.08);border:1px solid rgba(34,211,238,.25);
+      font-size:12px;color:rgba(34,211,238,.9);line-height:1.6;z-index:1}
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<div class="wrap">
+  <div class="head">
+    <div class="icon">🔑</div>
+    <h1>卡密激活</h1>
+    <p class="sub">请输入购买后获得的卡密<br>一机一码，激活后绑定当前设备</p>
+  </div>
+
+  <div class="card">
+    <div class="field">XXXX-XXXX-XXXX-XXXX</div>
+    <button class="btn">立即激活</button>
+    <div class="devcode">📋 设备码 99141BF48AFE37D6</div>
+  </div>
+
+  <div class="qqwrap">
+    <div class="qq">
+      <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 00-7 7v3.5L3 17h4.2A7 7 0 0012 22a7 7 0 004.8-5H21l-2-4.5V9a7 7 0 00-7-7z"/></svg>
+      <span>QQ 群号：1134062645</span>
+    </div>
+  </div>
+
+  <div class="tip">激活后请勿卸载重装以外的操作<br>换机请联系卖家解绑</div>
+</div>
+
+<div class="note">👆 新增的「QQ 群号」胶囊按钮：点一下自动复制群号，并变成「已复制 ✓」</div>
+</body>
+</html>

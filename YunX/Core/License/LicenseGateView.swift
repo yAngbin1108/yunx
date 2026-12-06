@@ -96,6 +96,7 @@ struct LicenseActivationView: View {
     @State private var error: String?
     @State private var loading = false
     @State private var copied = false
+    @State private var copiedQQ = false
     @FocusState private var focused: Bool
 
     private var deviceCode: String { String(Device.fingerprint.prefix(16)).uppercased() }
@@ -210,11 +211,36 @@ struct LicenseActivationView: View {
                     .padding(.horizontal, 22)
                     .padding(.top, 34)
 
+                    // QQ 群：一键复制
+                    Button {
+                        UIPasteboard.general.string = "1134062645"
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation { copiedQQ = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                            withAnimation { copiedQQ = false }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.2.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.cyan.opacity(0.9))
+                            Text(copiedQQ ? "QQ 群号已复制 ✓" : "QQ 群号：1134062645")
+                                .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(copiedQQ ? 0.9 : 0.65))
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.white.opacity(0.06), in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 26)
+
                     Text("激活后请勿卸载重装以外的操作\n换机请联系卖家解绑")
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.25))
                         .multilineTextAlignment(.center)
-                        .padding(.top, 26)
+                        .padding(.top, 14)
                         .padding(.bottom, 40)
                 }
             }
