@@ -11,6 +11,8 @@ struct VaultView: View {
 
     @State private var store = VaultStore.shared
     @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var showImport = false
+    @State private var inbox: [URL] = []
     @State private var showFileImporter = false
     @State private var previewBox: PreviewBox?
     @State private var showError = false
@@ -58,6 +60,9 @@ struct VaultView: View {
         }
         .sheet(isPresented: $showNewCode) {
             newCodeSheet
+        }
+        .sheet(isPresented: $showImport) {
+            importSheet
         }
         .sheet(isPresented: $showChangePassword) {
             changePasswordSheet
@@ -184,20 +189,9 @@ struct VaultView: View {
         .scrollContentBackground(.hidden)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
-                        Label("从相册导入", systemImage: "photo.on.rectangle")
-                    }
-                    Button { showFileImporter = true } label: {
-                        Label("从文件导入", systemImage: "folder")
-                    }
-                    Divider()
-                    Button { changeNew = ""; showChangePassword = true } label: {
-                        Label("修改密码", systemImage: "key")
-                    }
-                    Button(role: .destructive) { store.lock() } label: {
-                        Label("立即上锁", systemImage: "lock")
-                    }
+                Button {
+                    refreshInbox()
+                    showImport = true
                 } label: {
                     Image(systemName: "plus.circle.fill")
                 }
@@ -355,6 +349,83 @@ struct VaultView: View {
         }
     }
 
+    private var importSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if inbox.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("收件箱是空的").font(.subheadline.weight(.medium))
+                            Text("把文件或照片拖进「文件 › 我的 iPhone › 云析 › 隐私空间」，回到这里下拉刷新即可。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    } else {
+                        ForEach(inbox, id: \.self) { url in
+                            Button {
+                                Task { await importInboxFile(url) }
+                            } label: {
+                                HStack {
+                                    Image(systemName: icon(for: url))
+                                        .foregroundStyle(settings.accent.color)
+                                        .frame(width: 26)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(url.lastPathComponent).font(.subheadline).lineLimit(1)
+                                        Text(sizeText(url)).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button {
+                            Task { await importAllInbox() }
+                        } label: {
+                            Label("全部导入（\(inbox.count) 个）", systemImage: "tray.and.arrow.down.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(settings.accent.color)
+                    }
+                } header: {
+                    Text("收件箱 · 文件 › 我的 iPhone › 云析 › 隐私空间")
+                } footer: {
+                    Text("导入成功后源文件会被删除，只保留加密副本。这也是从「文件」App 或电脑直接传文件进来的入口。")
+                }
+
+                Section {
+                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                        Label("从相册选择照片 / 视频", systemImage: "photo.on.rectangle")
+                    }
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("从其他位置选择…", systemImage: "folder")
+                    }
+                } header: {
+                    Text("其他方式")
+                }
+            }
+            .navigationTitle("导入到隐私空间")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showImport = false }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        refreshInbox()
+                    } label: { Image(systemName: "arrow.clockwise") }
+                }
+            }
+            .onAppear { refreshInbox() }
+            .refreshable { refreshInbox() }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
     private var changePasswordSheet: some View {
         NavigationStack {
             Form {
@@ -484,6 +555,38 @@ struct VaultView: View {
             }
         }
         pickerItems = []
+        refreshInbox()
+    }
+
+    private func refreshInbox() {
+        inbox = store.inboxFiles
+    }
+
+    private func importAllInbox() async {
+        do {
+            let n = try await store.importInbox()
+            refreshInbox()
+            if n > 0 { showImport = false }
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    private func importInboxFile(_ url: URL) async {
+        do {
+            try await store.importInboxFile(url)
+            refreshInbox()
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    private func icon(for url: URL) -> String {
+        switch VaultStore.kind(for: url.pathExtension.lowercased()) {
+        case "photo": return "photo"
+        case "video": return "video"
+        default: return "doc"
+        }
     }
 
     private func importFiles(_ urls: [URL]) async {

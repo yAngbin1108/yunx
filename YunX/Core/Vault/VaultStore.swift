@@ -184,14 +184,18 @@ final class VaultStore {
 
     // MARK: 导入
 
-    /// 从任意本地 URL 导入（文件 App、相册导出的临时文件都走这里）
+    /// 从任意本地 URL 导入。
+    ///
+    /// 关键点：文件选择器给的是 security-scoped URL，只有在调用线程持有权限期间才能读。
+    /// 之前把读取放到后台线程，权限已经隐式失效 → 一律报「无法读取」。现在先在当前
+    /// 线程把内容复制到 App 自己的临时目录，再交给后台加密，彻底绕开这个坑。
     func importFile(at source: URL, displayName: String? = nil) async throws {
         guard let key else { throw VaultAuthError.notInitialized }
-        let accessed = source.startAccessingSecurityScopedResource()
-        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+        let staged = try Self.stage(source)
+        defer { try? FileManager.default.removeItem(at: staged) }
 
         let id = UUID()
-        let ext = source.pathExtension.lowercased()
+        let ext = staged.pathExtension.lowercased()
         let kind = Self.kind(for: ext)
         let name = displayName ?? source.deletingPathExtension().lastPathComponent
         let header = VaultFileHeader(name: name, ext: ext, kind: kind,
@@ -210,7 +214,7 @@ final class VaultStore {
 
         do {
             try await Task.detached(priority: .userInitiated) {
-                try VaultCrypto.encrypt(source: source, destination: destination,
+                try VaultCrypto.encrypt(source: staged, destination: destination,
                                         key: key, header: header, progress: progressHandler)
             }.value
         } catch {
@@ -219,12 +223,91 @@ final class VaultStore {
             throw error
         }
 
-        let plainSize = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        let plainSize = (try? staged.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         items.insert(VaultItem(id: id, name: name, ext: ext, kind: kind,
                                bytes: plainSize, createdAt: Date().timeIntervalSince1970), at: 0)
         try saveIndex()
         progress = 1
         currentTask = ""
+    }
+
+    // MARK: 收件箱（文件 › 我的 iPhone › 云析 › 隐私空间）
+
+    /// 用户可以直接把文件拖进这个文件夹，不需要走系统选择器
+    static var inboxURL: URL {
+        let dir = documentsURL.appendingPathComponent(inboxFolderName, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static let inboxFolderName = "隐私空间"
+
+    static var documentsURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    /// 收件箱里还没导入的文件（跳过隐藏文件和 .DS_Store）
+    var inboxFiles: [URL] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        let list = (try? FileManager.default.contentsOfDirectory(
+            at: Self.inboxURL, includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles])) ?? []
+        return list
+            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+            .filter { !$0.lastPathComponent.hasPrefix(".") }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// 把收件箱里的文件全部导入隐私空间，成功后删除源文件
+    @discardableResult
+    func importInbox() async throws -> Int {
+        let files = inboxFiles
+        var done = 0
+        for url in files {
+            try await importFile(at: url)
+            try? FileManager.default.removeItem(at: url)
+            done += 1
+        }
+        return done
+    }
+
+    func importInboxFile(_ url: URL) async throws {
+        try await importFile(at: url)
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// 复制到 App 临时目录（选择器给的 URL 只在当前线程有效）
+    static func stage(_ source: URL) throws -> URL {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+
+        let ext = source.pathExtension
+        var name = source.deletingPathExtension().lastPathComponent
+        if name.isEmpty { name = UUID().uuidString }
+        let target = FileManager.default.temporaryDirectory
+            .appendingPathComponent("inbox-\(UUID().uuidString)")
+            .appendingPathExtension(ext)
+
+        do {
+            try FileManager.default.copyItem(at: source, to: target)
+        } catch {
+            // 同一卷内 copyItem 对某些 Provider 会失败，退回流式复制
+            guard let input = try? FileHandle(forReadingFrom: source) else {
+                throw VaultCryptoError.io("无法读取「\(name)」：\(error.localizedDescription)")
+            }
+            defer { try? input.close() }
+            FileManager.default.createFile(atPath: target.path, contents: nil)
+            guard let output = try? FileHandle(forWritingTo: target) else {
+                throw VaultCryptoError.io("无法写入临时文件")
+            }
+            defer { try? output.close() }
+            while true {
+                let chunk = try input.read(upToCount: 1 << 20) ?? Data()
+                if chunk.isEmpty { break }
+                try output.write(contentsOf: chunk)
+            }
+        }
+        return target
     }
 
     // MARK: 导出

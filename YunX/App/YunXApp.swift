@@ -23,6 +23,8 @@ struct YunXApp: App {
                 .environment(router)
                 .onOpenURL { router.handle($0) }
                 .onAppear {
+                    // 隐私空间收件箱：没有这个目录用户就没法从「文件」拖东西进来
+                    _ = VaultStore.inboxURL
                     downloads.maxConcurrent = { [settings] in settings.maxConcurrent }
                     downloads.autoSaveToPhotos = { [settings] in settings.autoSaveToPhotos }
                     downloads.cookieProvider = { [accounts] platform in accounts.cookie(.drive(platform)) }
