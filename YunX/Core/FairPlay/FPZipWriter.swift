@@ -145,7 +145,7 @@ func createZipArchive(fromDirectory sourceURL: URL,
         rec.append(le16: 0)               // comment
         rec.append(le16: 0)               // disk
         rec.append(le16: 0)               // internal attrs
-        rec.append(le32: entry.name.hasSuffix(Data("/".utf8)) ? 0x10 : 0) // external attrs
+        rec.append(le32: entry.name.last == 0x2F ? 0x10 : 0)   // external attrs：目录置位
         rec.append(le32: entry.offset)
         rec.append(entry.name)
         try out.write(contentsOf: rec)
