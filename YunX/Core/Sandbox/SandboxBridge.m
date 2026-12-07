@@ -130,7 +130,9 @@ int64_t wq_grant(const char *target, const char *group) {
     }
 
     q_free(query);
-    if (id) xpc_release(id);
+    // ARC 禁止显式 release，走函数指针调用（失败就不释放，量级可以忽略）
+    void (*xpcRelease)(xpc_object_t) = (void (*)(xpc_object_t))dlsym(RTLD_DEFAULT, "xpc_release");
+    if (id && xpcRelease) xpcRelease(id);
     dlclose(mgr);
 
     // 恢复干净的 Caches 目录（句柄已经拿到，替换不影响已授予的权限）
