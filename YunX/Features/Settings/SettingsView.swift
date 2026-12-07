@@ -79,6 +79,18 @@ struct SettingsView: View {
                     .disabled(history.entries.isEmpty)
                 }
 
+                Section {
+                    NavigationLink {
+                        DecryptLabView()
+                    } label: {
+                        Label("解密实验室", systemImage: "lock.open.trianglebadge.exclamationmark")
+                    }
+                } header: {
+                    Text("工具")
+                } footer: {
+                    Text("本机 FairPlay 解密：只处理本机账号已购买并下载的加密 IPA，不需要越狱。需要带 App Group 权限的签名；免费证书可在页面里开启「App 包内暂存」兜底。")
+                }
+
                 Section("关于") {
                     LabeledContent("版本", value: version)
                     Link(destination: URL(string: "https://github.com/CYQawa/YunX")!) {

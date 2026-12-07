@@ -47,6 +47,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # FairPlay 解密：fairplayd 只读 App Group 容器，须与 entitlements 一致
+        FairPlayAppGroup: group.com.yunx.ioslab
         # 下载目录在「文件」App 中可见：我的 iPhone › 云析
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
@@ -64,6 +66,12 @@ targets:
         PRODUCT_NAME: YunX
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # ── FairPlay 解密（C 核心 + Swift 桥接）──────────────
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/YunX/YunX-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/YunX/Core/FairPlay
+        CODE_SIGN_ENTITLEMENTS: $(SRCROOT)/YunX/YunX.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
