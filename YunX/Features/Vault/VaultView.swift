@@ -746,13 +746,3 @@ private struct QuickLookPreview: UIViewControllerRepresentable {
     }
 }
 
-/// UIActivityViewController 包装（ShareLink 拿不到异步导出的 URL）
-private struct ActivityView: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
