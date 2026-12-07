@@ -581,6 +581,11 @@ struct VaultView: View {
         }
     }
 
+    private func sizeText(_ url: URL) -> String {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+    }
+
     private func icon(for url: URL) -> String {
         switch VaultStore.kind(for: url.pathExtension.lowercased()) {
         case "photo": return "photo"
