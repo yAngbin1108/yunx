@@ -14,7 +14,9 @@ struct VaultView: View {
     @State private var showImport = false
     @State private var inbox: [URL] = []
     @State private var showFileImporter = false
-    @State private var previewBox: PreviewBox?
+    @State private var previewBox: PreviewSession?
+    @State private var shareBox: ShareBox?
+    @State private var pendingDelete: VaultItem?
     @State private var showError = false
     @State private var renaming: VaultItem?
     @State private var renameText = ""
@@ -52,8 +54,30 @@ struct VaultView: View {
         } message: {
             Text(store.errorText ?? "未知错误")
         }
-        .sheet(item: $previewBox) { box in
-            QuickLookPreview(url: box.url).ignoresSafeArea()
+        .fullScreenCover(item: $previewBox) { session in
+            PreviewScreen(session: session,
+                          onShare: { Task { await share(session.item) } },
+                          onDelete: {
+                              previewBox = nil
+                              pendingDelete = session.item
+                          },
+                          onClose: { previewBox = nil })
+        }
+        .sheet(item: $shareBox) { box in
+            ActivityView(items: [box.url]).ignoresSafeArea()
+        }
+        .confirmationDialog("删除后无法恢复（加密副本会被直接抹掉）",
+                            isPresented: Binding(get: { pendingDelete != nil },
+                                                 set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let item = pendingDelete {
+                    try? store.delete(item)
+                    previewBox = nil
+                }
+                pendingDelete = nil
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
         }
         .sheet(isPresented: $showRecovery) {
             recoverySheet
@@ -254,40 +278,57 @@ struct VaultView: View {
     private var itemList: some View {
         VStack(spacing: 8) {
             ForEach(store.items) { item in
-                Button {
-                    Task { await openPreview(item) }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: item.icon)
-                            .font(.title3)
-                            .foregroundStyle(settings.accent.color)
-                            .frame(width: 34, height: 34)
-                            .background(settings.accent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.displayName).font(.subheadline.weight(.medium)).lineLimit(1)
-                            Text(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)
-                                 + " · " + Date(timeIntervalSince1970: item.createdAt).formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 12)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
+                HStack(spacing: 10) {
                     Button {
-                        renaming = item
-                        renameText = item.name
-                    } label: { Label("重命名", systemImage: "pencil") }
-                    Button(role: .destructive) {
-                        try? store.delete(item)
-                    } label: { Label("删除", systemImage: "trash") }
+                        Task { await openPreview(item) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.icon)
+                                .font(.title3)
+                                .foregroundStyle(settings.accent.color)
+                                .frame(width: 34, height: 34)
+                                .background(settings.accent.color.opacity(0.12),
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.displayName).font(.subheadline.weight(.medium)).lineLimit(1)
+                                Text(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)
+                                     + " · " + Date(timeIntervalSince1970: item.createdAt)
+                                        .formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Menu {
+                        Button { Task { await openPreview(item) } } label: {
+                            Label("查看", systemImage: "eye")
+                        }
+                        Button { Task { await share(item) } } label: {
+                            Label("分享", systemImage: "square.and.arrow.up")
+                        }
+                        Button {
+                            renaming = item
+                            renameText = item.name
+                        } label: { Label("重命名", systemImage: "pencil") }
+                        Divider()
+                        Button(role: .destructive) { pendingDelete = item } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
+                    }
                 }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
     }
@@ -603,7 +644,16 @@ struct VaultView: View {
     private func openPreview(_ item: VaultItem) async {
         do {
             let url = try await store.export(item)
-            previewBox = PreviewBox(url: url)
+            previewBox = PreviewSession(item: item, url: url)
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    private func share(_ item: VaultItem) async {
+        do {
+            let url = try await store.export(item)
+            shareBox = ShareBox(url)
         } catch {
             fail(error.localizedDescription)
         }
@@ -615,11 +665,62 @@ struct VaultView: View {
     }
 }
 
-// MARK: - QuickLook
+// MARK: - 预览
 
-struct PreviewBox: Identifiable {
+struct PreviewSession: Identifiable {
+    let item: VaultItem
+    let url: URL
+    var id: String { item.id.uuidString }
+}
+
+struct ShareBox: Identifiable {
     let url: URL
     var id: String { url.absoluteString }
+    init(url: URL) { self.url = url }
+}
+
+/// 全屏预览：自带关闭 / 分享 / 删除，不依赖 QuickLook 自己的 Done 按钮
+private struct PreviewScreen: View {
+    let session: PreviewSession
+    var onShare: () -> Void
+    var onDelete: () -> Void
+    var onClose: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            QuickLookPreview(url: session.url)
+                .ignoresSafeArea(edges: .bottom)
+
+            HStack {
+                Button(action: onClose) {
+                    Label("关闭", systemImage: "chevron.left")
+                        .labelStyle(.titleAndIcon)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                Spacer()
+                Text(session.item.displayName)
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                Spacer()
+                Menu {
+                    Button { onShare() } label: { Label("分享", systemImage: "square.and.arrow.up") }
+                    Button(role: .destructive) { onDelete() } label: { Label("删除", systemImage: "trash") }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 40, height: 36)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+        }
+        .preferredColorScheme(.dark)
+    }
 }
 
 private struct QuickLookPreview: UIViewControllerRepresentable {
@@ -643,4 +744,15 @@ private struct QuickLookPreview: UIViewControllerRepresentable {
             url as NSURL
         }
     }
+}
+
+/// UIActivityViewController 包装（ShareLink 拿不到异步导出的 URL）
+private struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
