@@ -209,7 +209,7 @@ struct DecryptLabView: View {
     // MARK: 动作
 
     private func reload() {
-        let dir = FPPaths.documents
+        let dir = FPStage.documents
         ipas = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension.lowercased() == "ipa" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
