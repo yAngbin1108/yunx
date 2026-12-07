@@ -653,7 +653,7 @@ struct VaultView: View {
     private func share(_ item: VaultItem) async {
         do {
             let url = try await store.export(item)
-            shareBox = ShareBox(url)
+            shareBox = ShareBox(url: url)
         } catch {
             fail(error.localizedDescription)
         }
