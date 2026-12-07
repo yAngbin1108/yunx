@@ -145,8 +145,8 @@ int64_t wq_grant(const char *target, const char *group) {
 
 void wq_release(int64_t handle) {
     if (handle <= 0) return;
-    sx_release_fn release = (sx_release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release");
-    if (release) release(handle);
+    sx_release_fn releaseFn = (sx_release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release");
+    if (releaseFn) releaseFn(handle);
 }
 
 // ── 已安装应用枚举（LSApplicationWorkspace，公开可调的私有类）──────────────
