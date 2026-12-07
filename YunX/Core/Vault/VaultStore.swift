@@ -74,13 +74,53 @@ final class VaultStore {
 
     // MARK: 锁定 / 解锁
 
-    func unlock() async throws {
-        guard !unlocked else { return }
-        let key = try VaultKeychain.loadOrCreate()
+    /// 是否已经设置过密码
+    var isConfigured: Bool { VaultSecrets.isInitialized }
+
+    /// 首次设置：返回恢复码（务必让用户保存）
+    func setup(password: String) async throws -> String {
+        let code = try VaultSecrets.setup(password: password)
+        let key = try VaultSecrets.unlock(password: password)
         self.key = key
         try loadIndex(key: key)
         unlocked = true
         scheduleAutoLock()
+        return code
+    }
+
+    func unlock(password: String) async throws {
+        guard !unlocked else { return }
+        let key = try VaultSecrets.unlock(password: password)
+        self.key = key
+        try loadIndex(key: key)
+        unlocked = true
+        scheduleAutoLock()
+    }
+
+    /// 忘记密码：用恢复码拿回数据，并顺便重设密码
+    func resetPassword(newPassword: String, recoveryCode: String) async throws {
+        let key = try VaultSecrets.resetPassword(new: newPassword, recoveryCode: recoveryCode)
+        self.key = key
+        try loadIndex(key: key)
+        unlocked = true
+        scheduleAutoLock()
+    }
+
+    /// 已解锁时改密码（只重新包一层 masterKey）
+    func changePassword(_ newPassword: String) async throws {
+        guard let key else { throw VaultAuthError.notInitialized }
+        let master = key.withUnsafeBytes { Data($0) }
+        try VaultSecrets.changePassword(new: newPassword, masterData: master)
+    }
+
+    /// 重装后从服务器拉回恢复包（本地没有 meta 时才有意义）
+    func restoreFromEscrow() async throws {
+        guard !VaultSecrets.isInitialized else { return }
+        guard let meta = try await VaultEscrow.fetch(deviceId: VaultSecrets.deviceId) else {
+            throw VaultEscrowError.rejected("服务器上没有这台设备的恢复包")
+        }
+        let data = try JSONEncoder().encode(meta)
+        try data.write(to: VaultSecrets.metaURL, options: .atomic)
     }
 
     func lock() {
@@ -146,7 +186,7 @@ final class VaultStore {
 
     /// 从任意本地 URL 导入（文件 App、相册导出的临时文件都走这里）
     func importFile(at source: URL, displayName: String? = nil) async throws {
-        guard let key else { throw VaultKeychainError.unavailable("隐私空间已锁定") }
+        guard let key else { throw VaultAuthError.notInitialized }
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
 
@@ -191,7 +231,7 @@ final class VaultStore {
 
     /// 解密到临时目录，返回可直接分享/预览的 URL
     func export(_ item: VaultItem) async throws -> URL {
-        guard let key else { throw VaultKeychainError.unavailable("隐私空间已锁定") }
+        guard let key else { throw VaultAuthError.notInitialized }
         let source = Self.blobURL(item.id)
         guard FileManager.default.fileExists(atPath: source.path) else {
             throw VaultCryptoError.corrupt("原始数据不存在")

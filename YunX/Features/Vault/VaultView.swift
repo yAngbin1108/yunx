@@ -1,7 +1,8 @@
-// YunX iOS —— 隐私空间界面
+// YunX iOS —— 隐私空间界面（密码版）
 import SwiftUI
 import PhotosUI
 import QuickLook
+import UIKit
 import UniformTypeIdentifiers
 
 struct VaultView: View {
@@ -16,12 +17,26 @@ struct VaultView: View {
     @State private var renaming: VaultItem?
     @State private var renameText = ""
 
+    // 认证
+    @State private var password = ""
+    @State private var password2 = ""
+    @State private var busyAuth = false
+    @State private var showRecovery = false
+    @State private var showNewCode = false
+    @State private var recoveryCode = ""
+    @State private var recoveryInput = ""
+    @State private var recoveryNewPassword = ""
+    @State private var showChangePassword = false
+    @State private var changeNew = ""
+
     var body: some View {
         Group {
             if store.unlocked {
                 content
+            } else if store.isConfigured {
+                unlockView
             } else {
-                lockedView
+                setupView
             }
         }
         .background(AppBackground())
@@ -36,61 +51,132 @@ struct VaultView: View {
             Text(store.errorText ?? "未知错误")
         }
         .sheet(item: $previewBox) { box in
-            QuickLookPreview(url: box.url)
-                .ignoresSafeArea()
+            QuickLookPreview(url: box.url).ignoresSafeArea()
+        }
+        .sheet(isPresented: $showRecovery) {
+            recoverySheet
+        }
+        .sheet(isPresented: $showNewCode) {
+            newCodeSheet
+        }
+        .sheet(isPresented: $showChangePassword) {
+            changePasswordSheet
         }
         .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("名称", text: $renameText)
             Button("取消", role: .cancel) { renaming = nil }
             Button("保存") {
-                if let item = renaming {
-                    try? store.rename(item, to: renameText)
-                }
+                if let item = renaming { try? store.rename(item, to: renameText) }
                 renaming = nil
             }
         }
     }
 
-    // MARK: 未解锁
+    // MARK: - 首次设置
 
-    private var lockedView: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 56, weight: .semibold))
-                .foregroundStyle(settings.accent.gradient)
-            Text("隐私空间已锁定")
-                .font(.title3.bold())
-            Text("文件使用 AES-256-GCM 加密保存在本机，密钥存放在钥匙串，不随备份或换机迁移。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-            Button {
-                Task { await unlock() }
-            } label: {
-                Label("用\(VaultKeychain.biometryDescription)解锁", systemImage: "faceid")
-                    .frame(maxWidth: .infinity)
+    private var setupView: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                GlassCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("设置隐私空间密码", systemImage: "lock.shield")
+                            .font(.headline)
+                        Text("密码只用来在本机解开文件，不上传、不存明文。忘记后只能用设置完成时给你的恢复码找回。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        SecureField("密码（至少 6 位）", text: $password)
+                            .textContentType(.newPassword)
+                            .padding(10)
+                            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        SecureField("再输一次", text: $password2)
+                            .textContentType(.newPassword)
+                            .padding(10)
+                            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        Button {
+                            Task { await setup() }
+                        } label: {
+                            HStack {
+                                if busyAuth { ProgressView().tint(.white) }
+                                Text("创建隐私空间")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(settings.accent.color)
+                        .disabled(busyAuth || password.count < 6 || password != password2)
+                    }
+                }
+                GlassCard {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("加密方式", systemImage: "key.horizontal")
+                            .font(.subheadline.weight(.medium))
+                        Text("AES-256-GCM 分块加密 · PBKDF2-SHA256 21 万次派生 · 与设备码绑定。换机或改设备码后，旧密码包无法解开。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(settings.accent.color)
-            .padding(.horizontal, 40)
-            Spacer()
+            .padding(16)
         }
     }
 
-    // MARK: 已解锁
+    // MARK: - 解锁
+
+    private var unlockView: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                GlassCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("输入密码解锁", systemImage: "lock.fill")
+                            .font(.headline)
+                        SecureField("隐私空间密码", text: $password)
+                            .textContentType(.password)
+                            .padding(10)
+                            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .onSubmit { Task { await unlock() } }
+                        Button {
+                            Task { await unlock() }
+                        } label: {
+                            HStack {
+                                if busyAuth { ProgressView().tint(.white) }
+                                Text("解锁")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(settings.accent.color)
+                        .disabled(busyAuth || password.isEmpty)
+                    }
+                }
+
+                GlassCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("忘记密码？", systemImage: "questionmark.circle")
+                            .font(.subheadline.weight(.medium))
+                        Text("用设置时保存的 20 位恢复码找回，并顺便重设密码。恢复包也在服务器上留了一份（按设备码绑定）。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("用恢复码找回") {
+                            recoveryInput = ""
+                            recoveryNewPassword = ""
+                            showRecovery = true
+                        }
+                        .font(.subheadline)
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    // MARK: - 已解锁
 
     private var content: some View {
         ScrollView {
             VStack(spacing: 14) {
                 statsCard
                 if store.working { progressCard }
-                if store.items.isEmpty {
-                    emptyCard
-                } else {
-                    itemList
-                }
+                if store.items.isEmpty { emptyCard } else { itemList }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
@@ -102,15 +188,14 @@ struct VaultView: View {
                     PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
                         Label("从相册导入", systemImage: "photo.on.rectangle")
                     }
-                    Button {
-                        showFileImporter = true
-                    } label: {
+                    Button { showFileImporter = true } label: {
                         Label("从文件导入", systemImage: "folder")
                     }
                     Divider()
-                    Button(role: .destructive) {
-                        store.lock()
-                    } label: {
+                    Button { changeNew = ""; showChangePassword = true } label: {
+                        Label("修改密码", systemImage: "key")
+                    }
+                    Button(role: .destructive) { store.lock() } label: {
                         Label("立即上锁", systemImage: "lock")
                     }
                 } label: {
@@ -125,11 +210,8 @@ struct VaultView: View {
         }
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let urls):
-                Task { await importFiles(urls) }
-            case .failure(let error):
-                store.presentError(error.localizedDescription)
-                showError = true
+            case .success(let urls): Task { await importFiles(urls) }
+            case .failure(let error): fail(error.localizedDescription)
             }
         }
     }
@@ -207,29 +289,182 @@ struct VaultView: View {
                     Button {
                         renaming = item
                         renameText = item.name
-                    } label: {
-                        Label("重命名", systemImage: "pencil")
-                    }
+                    } label: { Label("重命名", systemImage: "pencil") }
                     Button(role: .destructive) {
                         try? store.delete(item)
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                    }
+                    } label: { Label("删除", systemImage: "trash") }
                 }
             }
         }
     }
 
-    // MARK: 动作
+    // MARK: - 弹层
+
+    private var recoverySheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    GlassCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("输入恢复码").font(.headline)
+                            TextField("XXXX-XXXX-XXXX-XXXX-XXXX", text: $recoveryInput)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                                .font(.body.monospaced())
+                                .padding(10)
+                                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            SecureField("设置新密码（至少 6 位）", text: $recoveryNewPassword)
+                                .padding(10)
+                                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            Button {
+                                Task { await recover() }
+                            } label: {
+                                HStack {
+                                    if busyAuth { ProgressView().tint(.white) }
+                                    Text("恢复并进入")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(settings.accent.color)
+                            .disabled(busyAuth || recoveryInput.isEmpty || recoveryNewPassword.count < 6)
+                        }
+                    }
+                    GlassCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("恢复包在服务器上").font(.subheadline.weight(.medium))
+                            Text("如果本机是重装或换机导致 meta 丢失，可以先把服务器上按设备码保存的恢复包拉回来。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("从服务器拉回恢复包") {
+                                Task { await restoreEscrow() }
+                            }
+                            .font(.subheadline)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .navigationTitle("用恢复码找回")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showRecovery = false }
+                }
+            }
+        }
+    }
+
+    private var changePasswordSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("新密码（至少 6 位）", text: $changeNew)
+                } footer: {
+                    Text("只重新包裹密钥，不会重新加密已有文件，速度很快。恢复码保持不变。")
+                }
+                Section {
+                    Button("保存") {
+                        Task { await changePassword() }
+                    }
+                    .disabled(changeNew.count < 6)
+                }
+            }
+            .navigationTitle("修改密码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showChangePassword = false }
+                }
+            }
+        }
+    }
+
+    /// 设置完成后展示恢复码
+    private var newCodeSheet: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "key.viewfinder")
+                .font(.system(size: 44))
+                .foregroundStyle(settings.accent.color)
+            Text("保存好恢复码").font(.title3.bold())
+            Text(recoveryCode)
+                .font(.title3.monospaced().weight(.semibold))
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Text("这是忘记密码后唯一的找回方式，也上传了一份到服务器（绑定设备码）。请抄在纸上或存到密码管理器。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                UIPasteboard.general.string = recoveryCode
+            } label: {
+                Label("复制", systemImage: "doc.on.doc")
+            }
+        }
+        .padding(24)
+        .presentationDetents([.height(420)])
+    }
+
+    // MARK: - 动作
+
+    private func setup() async {
+        busyAuth = true
+        defer { busyAuth = false }
+        do {
+            let code = try await store.setup(password: password)
+            recoveryCode = code
+            password = ""
+            password2 = ""
+            showNewCode = true
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
 
     private func unlock() async {
+        busyAuth = true
+        defer { busyAuth = false }
         do {
-            try await store.unlock()
-        } catch VaultKeychainError.cancelled {
-            // 用户取消，不提示
+            try await store.unlock(password: password)
+            password = ""
         } catch {
-            store.presentError(error.localizedDescription)
-            showError = true
+            fail(error.localizedDescription)
+        }
+    }
+
+    private func recover() async {
+        busyAuth = true
+        defer { busyAuth = false }
+        do {
+            try await store.resetPassword(newPassword: recoveryNewPassword, recoveryCode: recoveryInput)
+            recoveryInput = ""
+            recoveryNewPassword = ""
+            showRecovery = false
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    private func changePassword() async {
+        busyAuth = true
+        defer { busyAuth = false }
+        do {
+            try await store.changePassword(changeNew)
+            changeNew = ""
+            showChangePassword = false
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    private func restoreEscrow() async {
+        busyAuth = true
+        defer { busyAuth = false }
+        do {
+            try await store.restoreFromEscrow()
+        } catch {
+            fail(error.localizedDescription)
         }
     }
 
@@ -243,11 +478,9 @@ struct VaultView: View {
                     .appendingPathExtension(ext)
                 try data.write(to: tmp, options: .atomic)
                 defer { try? FileManager.default.removeItem(at: tmp) }
-                try await store.importFile(at: tmp,
-                                           displayName: "图片 " + Date().formatted(date: .numeric, time: .shortened))
+                try await store.importFile(at: tmp, displayName: "图片 " + Date().formatted(date: .numeric, time: .shortened))
             } catch {
-                store.presentError(error.localizedDescription)
-                showError = true
+                fail(error.localizedDescription)
             }
         }
         pickerItems = []
@@ -255,12 +488,7 @@ struct VaultView: View {
 
     private func importFiles(_ urls: [URL]) async {
         for url in urls {
-            do {
-                try await store.importFile(at: url)
-            } catch {
-                store.presentError(error.localizedDescription)
-                showError = true
-            }
+            do { try await store.importFile(at: url) } catch { fail(error.localizedDescription) }
         }
     }
 
@@ -269,9 +497,13 @@ struct VaultView: View {
             let url = try await store.export(item)
             previewBox = PreviewBox(url)
         } catch {
-            store.presentError(error.localizedDescription)
-            showError = true
+            fail(error.localizedDescription)
         }
+    }
+
+    private func fail(_ message: String) {
+        store.presentError(message)
+        showError = true
     }
 }
 
@@ -280,7 +512,6 @@ struct VaultView: View {
 struct PreviewBox: Identifiable {
     let url: URL
     var id: String { url.absoluteString }
-    init(_ url: URL) { self.url = url }
 }
 
 private struct QuickLookPreview: UIViewControllerRepresentable {
@@ -299,9 +530,7 @@ private struct QuickLookPreview: UIViewControllerRepresentable {
     final class Coordinator: NSObject, QLPreviewControllerDataSource {
         let url: URL
         init(url: URL) { self.url = url }
-
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
             url as NSURL
         }
