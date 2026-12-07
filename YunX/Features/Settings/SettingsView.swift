@@ -91,6 +91,11 @@ struct SettingsView: View {
                     } label: {
                         Label("解密实验室", systemImage: "lock.open.trianglebadge.exclamationmark")
                     }
+                    NavigationLink {
+                        AppDataView()
+                    } label: {
+                        Label("应用数据（实验性）", systemImage: "folder.badge.gearshape")
+                    }
                 } header: {
                     Text("工具")
                 } footer: {

@@ -5,3 +5,4 @@
 
 #import "FairPlayCore.h"
 #import <zlib.h>
+#import "SandboxBridge.h"

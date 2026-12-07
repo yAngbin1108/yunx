@@ -71,6 +71,7 @@ targets:
         HEADER_SEARCH_PATHS:
           - $(inherited)
           - $(SRCROOT)/YunX/Core/FairPlay
+          - $(SRCROOT)/YunX/Core/Sandbox
         CODE_SIGN_ENTITLEMENTS: $(SRCROOT)/YunX/YunX.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
