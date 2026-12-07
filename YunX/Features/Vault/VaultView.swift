@@ -495,7 +495,7 @@ struct VaultView: View {
     private func openPreview(_ item: VaultItem) async {
         do {
             let url = try await store.export(item)
-            previewBox = PreviewBox(url)
+            previewBox = PreviewBox(url: url)
         } catch {
             fail(error.localizedDescription)
         }
