@@ -63,14 +63,16 @@ enum RemoteConfigStore {
         return ""
     }
 
+    /// 内置默认服务端（与 LicenseConfig.apiBase 的明文版本，仅用于拼 /config）
+    static let defaultBase = "https://kami-license.2937190056.workers.dev"
+
     static var bootstrapURLs: [String] {
         var urls: [String] = []
         if let list = Bundle.main.object(forInfoDictionaryKey: "RemoteConfigURLs") as? [String] {
             urls.append(contentsOf: list.filter { !$0.isEmpty })
         }
-        // 兜底：卡密服务端同域
-        let base = LicenseConfig.apiBase
-        if !base.isEmpty { urls.append(base.hasSuffix("/") ? base + "config" : base + "/config") }
+        // 兜底：卡密服务端同域（内置默认地址）
+        if !defaultBase.isEmpty { urls.append(defaultBase + "/config") }
         var seen = Set<String>()
         return urls.filter { seen.insert($0).inserted }
     }
