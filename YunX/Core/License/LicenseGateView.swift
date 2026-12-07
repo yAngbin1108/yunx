@@ -36,6 +36,11 @@ struct LicenseRootView: View {
             case .ready:
                 RootView()
                     .onAppear { LicenseGate.shared.requireAlive() }
+                    .task {
+                        // 卡密通过后拉一次云下发（失败不影响使用，用缓存兜底）
+                        RemoteConfigService.shared.loadCached()
+                        await RemoteConfigService.shared.refresh()
+                    }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .licenseInvalidated)) { _ in

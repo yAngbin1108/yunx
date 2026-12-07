@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(DownloadManager.self) private var downloads
     @Environment(HistoryStore.self) private var history
     @Environment(ToastCenter.self) private var toast
+    @State private var remote = RemoteConfigService.shared
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -81,6 +82,11 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink {
+                        VaultView()
+                    } label: {
+                        Label("隐私空间", systemImage: "lock.shield")
+                    }
+                    NavigationLink {
                         DecryptLabView()
                     } label: {
                         Label("解密实验室", systemImage: "lock.open.trianglebadge.exclamationmark")
@@ -88,7 +94,29 @@ struct SettingsView: View {
                 } header: {
                     Text("工具")
                 } footer: {
-                    Text("本机 FairPlay 解密：只处理本机账号已购买并下载的加密 IPA，不需要越狱。需要带 App Group 权限的签名；免费证书可在页面里开启「App 包内暂存」兜底。")
+                    Text("隐私空间：文件用 AES-256-GCM 加密保存在本机，密钥在钥匙串，不进备份、不随换机迁移。解密实验室：本机 FairPlay 解密，只处理本机账号已购买并下载的加密 IPA，不需要越狱。")
+                }
+
+                Section {
+                    if let notice = remote.notice {
+                        Text(notice).font(.footnote)
+                    }
+                    LabeledContent("接口配置", value: remote.lastRefresh == nil ? "内置" : "已更新")
+                    Button {
+                        Task { await remote.refresh(force: true) }
+                    } label: {
+                        HStack {
+                            Text("检查配置更新")
+                            Spacer()
+                            if remote.refreshing { ProgressView() }
+                        }
+                    }
+                    .disabled(remote.refreshing)
+                    if let error = remote.lastError, remote.lastRefresh == nil {
+                        Text(error).font(.caption2).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("服务")
                 }
 
                 Section("关于") {

@@ -59,7 +59,9 @@ final class HTTPClient {
         followRedirects: Bool = true,
         timeout: TimeInterval = 20
     ) async throws -> RawResponse {
-        guard let url = URL(string: urlString) else { throw HTTPError.invalidURL(urlString) }
+        guard let raw = URL(string: urlString) else { throw HTTPError.invalidURL(urlString) }
+        // 云下发：把已知域名改写到下发指定的出口（只换 scheme/host/port，路径不变）
+        let url = HostOverrides.rewrite(raw)
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         request.httpBody = body
