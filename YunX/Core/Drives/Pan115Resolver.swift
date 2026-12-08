@@ -7,7 +7,6 @@ import Foundation
 final class Pan115Resolver: ShareResolver {
     static let webUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
     private let api = "https://webapi.115.com"
-    private var pwds: [String: String] = [:]
     private let lock = NSLock()
     private var clientVersion = "36.0.1"
     private var versionFetched = false
@@ -144,6 +143,7 @@ final class Pan115Resolver: ShareResolver {
 final class GuangYaResolver: ShareResolver {
     static let webUA = UserAgent.chrome
     private let api = "https://api.guangyapan.com/userres/v1"
+    private var pwds: [String: String] = [:]
     private let lock = NSLock()
 
     private static var deviceId: String {
