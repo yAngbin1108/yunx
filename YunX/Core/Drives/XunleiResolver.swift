@@ -148,6 +148,29 @@ final class XunleiResolver: ShareResolver {
         throw ResolveError("迅雷验证码刷新后仍失败，请稍后重试")
     }
 
+    // MARK: 空间提示
+
+    /// 读取账号剩余空间（drive/v1/about 的 quota）；失败返回 nil
+    private static func remainingSpace(tokens: Tokens) async -> Int64? {
+        let url = "https://api-pan.xunlei.com/drive/v1/about"
+        let headers = [
+            "User-Agent": webUA, "X-Device-Id": tokens.deviceId,
+            "X-Client-Version": "8.31.0.9726", "Authorization": "Bearer \(tokens.access)",
+            "Origin": "https://pan.xunlei.com", "Referer": "https://pan.xunlei.com/",
+        ]
+        guard let r = try? await HTTPClient.shared.send(url, method: "GET", headers: headers),
+              let json = try? JSON(data: r.data) else { return nil }
+        let root = json["data"].exists ? json["data"] : json
+        return root["quota"]["free"]["limit"].int64 - root["quota"]["free"]["used"].int64
+    }
+
+    static func sizeText(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useMB, .useGB, .useTB]
+        return formatter.string(fromByteCount: max(0, bytes))
+    }
+
     private static func files(_ data: JSON) -> [ShareFile] {
         data["files"].array.map {
             ShareFile(id: $0["id"].string, name: $0["name"].string, size: $0["size"].int64,
@@ -222,7 +245,11 @@ final class XunleiResolver: ShareResolver {
         var newId = ""
         if let trace = JSON(text: restored["params"]["trace_file_ids"].string) { newId = trace[file.id].string }
         if newId.isEmpty { newId = restored["file_id"].string }
-        guard !newId.isEmpty else { throw ResolveError("迅雷转存失败（网盘空间不足时也会失败）") }
+        // 空间不足：服务端可能不报错但 trace 为空 → 先查一次账号剩余空间，给出可行动的提示
+        if newId.isEmpty, let space = await Self.remainingSpace(tokens: tokens), space < file.size {
+            throw ResolveError("迅雷账号剩余空间不足：需要转存 \(Self.sizeText(file.size))，当前只剩 \(Self.sizeText(space))。请清理网盘或用另一账号登录")
+        }
+        guard !newId.isEmpty else { throw ResolveError("迅雷转存失败（网盘空间不足时也会失败），请清理空间或换账号后重试") }
         // ③ 取直链（转存是异步的，直链为空时稍等重试）
         var url = ""
         var size = file.size

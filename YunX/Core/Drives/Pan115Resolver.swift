@@ -7,6 +7,7 @@ import Foundation
 final class Pan115Resolver: ShareResolver {
     static let webUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
     private let api = "https://webapi.115.com"
+    private var pwds: [String: String] = [:]
     private let lock = NSLock()
     private var clientVersion = "36.0.1"
     private var versionFetched = false
@@ -136,11 +137,13 @@ final class Pan115Resolver: ShareResolver {
     }
 }
 
-/// 光鸭云盘分享：匿名取分享访问令牌 → 分页列目录 → 取签名直链（受限分享需要登录后转存，iOS 版暂不支持）。
+/// 光鸭云盘分享：匿名取分享访问令牌 → 分页列目录 → 取签名直链。
+/// 分享者可开启「免登录流量包」（supUnfreeLimitTraffic / canDownloadWithoutLogin）让不登录的人直接下；
+/// 未开启时官方要求「登录（会员）或付费」后下载，接口返回 205/206/207。
+/// 205/206/207/504 是官方网页端的「需付费/需登录」原因码：504=付费订单未支付，其余=需要会员登录。
 final class GuangYaResolver: ShareResolver {
     static let webUA = UserAgent.chrome
     private let api = "https://api.guangyapan.com/userres/v1"
-    private var pwds: [String: String] = [:]
     private let lock = NSLock()
 
     private static var deviceId: String {
@@ -171,7 +174,11 @@ final class GuangYaResolver: ShareResolver {
         switch code {
         case "209": throw ResolveError("光鸭分享提取码错误或缺失")
         case "200", "201", "202": throw ResolveError("光鸭分享已取消、过期或不可访问")
-        case "205", "206", "207", "504": throw ResolveError("光鸭分享下载受限（需要登录后转存，iOS 版暂不支持），请在官网确认下载权限")
+        case "504": throw ResolveError("光鸭：该文件需要付费购买后才能下载，且订单尚未支付。请用浏览器打开发布者给的 guangyapan.com 链接完成支付后再解析")
+        case "205", "206", "207":
+            throw ResolveError("光鸭：发布者未开启「免登录流量包」，此分享需要登录光鸭账号（会员可免费下载）才能取直链，云析暂无光鸭账号登录。请在电脑/浏览器打开分享页登录后下载，或让发布者开启免登录下载")
+        case "248", "254":
+            throw ResolveError("光鸭：该文件超出免登录下载限制（需会员或开通直链特权），请在浏览器登录后下载")
         default:
             let message = json.string("msg", "message", "error_description")
             throw ResolveError(message.isEmpty ? "\(fallback)（code=\(code)）" : message)
