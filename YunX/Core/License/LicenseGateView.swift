@@ -18,6 +18,8 @@ import Combine
 extension Notification.Name {
     /// 卡密失效（被删/被封/过期）→ 根视图退回激活页
     static let licenseInvalidated = Notification.Name("license.invalidated")
+    /// 续期成功 / 到期时间变化 → 设置页刷新显示
+    static let licenseInfoUpdated = Notification.Name("license.infoUpdated")
 }
 
 // MARK: - 根视图：决定显示「校验中 / 激活页 / 主界面」

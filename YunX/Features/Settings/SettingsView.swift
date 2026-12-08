@@ -1,5 +1,6 @@
 // YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(SettingsStore.self) private var settings
@@ -7,6 +8,10 @@ struct SettingsView: View {
     @Environment(HistoryStore.self) private var history
     @Environment(ToastCenter.self) private var toast
     @State private var remote = RemoteConfigService.shared
+    /// 卡密授权信息（到期时间）；心跳续票后由 .licenseInfoUpdated 通知刷新
+    @State private var licenseInfo: LicenseInfo? = LicenseGate.shared.info
+    @State private var refreshingLicense = false
+    @Environment(\.openURL) private var openURL
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -124,6 +129,35 @@ struct SettingsView: View {
                     Text("服务")
                 }
 
+                Section {
+                    licenseHeader
+                    LabeledContent("授权设备", value: deviceCode)
+                    if let info = licenseInfo {
+                        LabeledContent("到期时间") {
+                            Text(info.expiryText)
+                                .font(info.isPermanent ? .body : .body.monospacedDigit())
+                                .foregroundStyle(expiryColor(info))
+                                .multilineTextAlignment(.trailing)
+                        }
+                    } else {
+                        LabeledContent("到期时间", value: "未获取到")
+                    }
+                    Button {
+                        refreshLicense()
+                    } label: {
+                        HStack {
+                            Text("刷新授权状态")
+                            Spacer()
+                            if refreshingLicense { ProgressView() }
+                        }
+                    }
+                    .disabled(refreshingLicense)
+                } header: {
+                    Text("授权")
+                } footer: {
+                    Text("卡密激活后绑定当前设备，到期后需要购买新卡密或联系作者续期。时间以服务器为准，点「刷新授权状态」可同步续期结果。")
+                }
+
                 Section("关于") {
                     LabeledContent("版本", value: version)
                     Link(destination: URL(string: "https://github.com/CYQawa/YunX")!) {
@@ -141,7 +175,54 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(AppBackground())
             .navigationTitle("设置")
+            .onAppear { licenseInfo = LicenseGate.shared.info }
+            .onReceive(NotificationCenter.default.publisher(for: .licenseInfoUpdated)) { _ in
+                licenseInfo = LicenseGate.shared.info
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                licenseInfo = LicenseGate.shared.info
+            }
         }
+    }
+
+    // MARK: - 授权
+
+    private var deviceCode: String { String(Device.fingerprint.prefix(16)).uppercased() }
+
+    private func expiryColor(_ info: LicenseInfo) -> Color {
+        if info.isPermanent { return .green }
+        if let date = info.expiryDate, date.timeIntervalSinceNow <= 3 * 86400 { return .orange }
+        return .primary
+    }
+
+    private func refreshLicense() {
+        refreshingLicense = true
+        LicenseGate.shared.refreshLicenseInfo()
+        // 心跳是静默的，给 3 秒让服务端回包后再读一次
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            licenseInfo = LicenseGate.shared.info
+            refreshingLicense = false
+            toast.show("授权状态已刷新", .success)
+        }
+    }
+
+    @ViewBuilder
+    private var licenseHeader: some View {
+        HStack(spacing: 12) {
+            Image(systemName: licenseInfo == nil ? "key.slash" : "key.horizontal.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(settings.accent.color)
+                .frame(width: 34, height: 34)
+                .background(settings.accent.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(licenseInfo?.maskedCode ?? "未激活")
+                    .font(.subheadline.monospaced())
+                Text(licenseInfo == nil ? "未检测到有效卡密" : (licenseInfo!.isPermanent ? "永久卡" : "限时卡"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private var aboutCard: some View {

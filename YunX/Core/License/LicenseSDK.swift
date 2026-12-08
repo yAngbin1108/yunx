@@ -71,6 +71,40 @@ public struct LicenseInfo {
     public let expiresAt: Int          // 0 = 永久
     public let remainSeconds: Int      // -1 = 永久
     public let coreKey: SymmetricKey   // 解密核心资源用
+
+    /// 是否永久卡（服务端 duration_days=0 时到期时间返回 0）
+    public var isPermanent: Bool { expiresAt <= 0 || remainSeconds < 0 }
+
+    /// 到期日期；永久卡返回 nil
+    public var expiryDate: Date? {
+        isPermanent ? nil : Date(timeIntervalSince1970: TimeInterval(expiresAt))
+    }
+
+    /// 设置页显示用：「永久有效」/「2026-12-31 23:59（剩 23 天）」
+    public var expiryText: String {
+        guard let date = expiryDate else { return "永久有效" }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "yyyy-MM-dd HH:mm"
+        return "\(fmt.string(from: date))（\(LicenseInfo.remainText(seconds: Int(date.timeIntervalSinceNow)))）"
+    }
+
+    /// 剩余时长文案：已过期 / 剩 N 天 / 剩 N 小时 / 剩 N 分钟
+    public static func remainText(seconds: Int) -> String {
+        if seconds < 0 { return "永久" }
+        if seconds == 0 { return "已到期" }
+        let minute = 60, hour = 3600, day = 86400
+        if seconds >= day { return "剩 \(seconds / day) 天" }
+        if seconds >= hour { return "剩 \(seconds / hour) 小时" }
+        if seconds >= minute { return "剩 \(seconds / minute) 分钟" }
+        return "剩不到 1 分钟"
+    }
+
+    /// 卡密脱敏显示：首 4 位 + •••• + 末 4 位
+    public var maskedCode: String {
+        guard code.count > 10 else { return code }
+        return "\(code.prefix(4))••••\(code.suffix(4))"
+    }
 }
 
 // MARK: - 主入口
@@ -227,6 +261,14 @@ public final class LicenseGate {
                 Store.setDouble(LicenseConfig.kLastOK, Date().timeIntervalSince1970)
                 if let k = try? unwrapCoreKey(code: code) { coreKeyCache = k }
                 heartbeatFailures = 0
+                // 续期/改时长后服务端会回新值 → 同步到内存，设置页无需重启即可看到新到期时间
+                if let key = coreKeyCache, let old = info,
+                   r.expiresAt != old.expiresAt || r.remain != old.remainSeconds {
+                    info = LicenseInfo(code: code, expiresAt: r.expiresAt, remainSeconds: r.remain, coreKey: key)
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .licenseInfoUpdated, object: nil)
+                    }
+                }
                 return
             }
             // 卡密被删/封/过期 → 回激活页（非闪退）
@@ -251,6 +293,14 @@ public final class LicenseGate {
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .licenseInvalidated, object: "TICKET_EXPIRED")
             }
+        }
+    }
+
+    /// 从设置页触发一次续票（顺便刷新到期时间）；失败静默
+    public func refreshLicenseInfo() {
+        queue.async { [weak self] in
+            guard let self, let code = Store.get(LicenseConfig.kCode), !code.isEmpty else { return }
+            self.renewTicketSilently(code: code)
         }
     }
 
