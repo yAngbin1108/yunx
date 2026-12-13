@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import Security
 import SwiftUI
+import Combine
 
 // MARK: - 账号（Cookie 存钥匙串）
 
@@ -13,12 +14,11 @@ struct Account: Codable, Hashable {
 }
 
 @MainActor
-@Observable
-final class AccountStore {
+final class AccountStore: ObservableObject {
     private(set) var accounts: [String: Account] = [:]
 
-    @ObservationIgnored private let service = "com.yunx.ios.accounts"
-    @ObservationIgnored private let itemKey = "all"
+     private let service = "com.yunx.ios.accounts"
+     private let itemKey = "all"
 
     init() { load() }
 
@@ -147,18 +147,17 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 }
 
 @MainActor
-@Observable
-final class SettingsStore {
-    @ObservationIgnored private let defaults = UserDefaults.standard
+final class SettingsStore: ObservableObject {
+    private let defaults = UserDefaults.standard
 
     // 被观察的存储属性 + 对外的计算属性（setter 里落盘），不依赖 @Observable 下 didSet 的行为
-    private var storedAccent: AccentTheme
-    private var storedAppearance: AppearanceMode
-    private var storedMaxConcurrent: Int
-    private var storedConnections: Int
-    private var storedClipboardDetect: Bool
-    private var storedAutoSaveToPhotos: Bool
-    private var storedHasSeenNotice: Bool
+    @Published private var storedAccent: AccentTheme
+    @Published private var storedAppearance: AppearanceMode
+    @Published private var storedMaxConcurrent: Int
+    @Published private var storedConnections: Int
+    @Published private var storedClipboardDetect: Bool
+    @Published private var storedAutoSaveToPhotos: Bool
+    @Published private var storedHasSeenNotice: Bool
 
     var accent: AccentTheme {
         get { storedAccent }
@@ -216,10 +215,9 @@ struct HistoryEntry: Codable, Identifiable, Hashable {
 }
 
 @MainActor
-@Observable
 final class HistoryStore {
     private(set) var entries: [HistoryEntry] = []
-    @ObservationIgnored private let key = "history"
+     private let key = "history"
 
     init() {
         if let data = UserDefaults.standard.data(forKey: key),

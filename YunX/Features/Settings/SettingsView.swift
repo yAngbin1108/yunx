@@ -3,10 +3,10 @@ import SwiftUI
 import UIKit
 
 struct SettingsView: View {
-    @Environment(SettingsStore.self) private var settings
-    @Environment(DownloadManager.self) private var downloads
-    @Environment(HistoryStore.self) private var history
-    @Environment(ToastCenter.self) private var toast
+    @EnvironmentObject private var settings
+    @EnvironmentObject private var downloads
+    @EnvironmentObject private var history
+    @EnvironmentObject private var toast
     @State private var remote = RemoteConfigService.shared
     /// 卡密授权信息（到期时间）；心跳续票后由 .licenseInfoUpdated 通知刷新
     @State private var licenseInfo: LicenseInfo? = LicenseGate.shared.info
@@ -19,8 +19,8 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        @Bindable var settings = settings
-        NavigationStack {
+        @ObservedObject var settings: SettingsStore
+        NavigationView {
             Form {
                 Section {
                     aboutCard
@@ -56,8 +56,15 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    Picker("深色模式", selection: $settings.appearance) {
-                        ForEach(AppearanceMode.allCases) { Text($0.name).tag($0) }
+                    HStack {
+                        Text("深色模式")
+                        Spacer()
+                        Menu(settings.appearance.name) {
+                            ForEach(AppearanceMode.allCases) { mode in
+                                Button(mode.name) { settings.appearance = mode }
+                            }
+                        }
+                        .foregroundStyle(.secondary)
                     }
                 }
 
@@ -172,9 +179,8 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .scrollContentBackground(.hidden)
             .background(AppBackground())
-            .navigationTitle("设置")
+            .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
             .onAppear { licenseInfo = LicenseGate.shared.info }
             .onReceive(NotificationCenter.default.publisher(for: .licenseInfoUpdated)) { _ in
                 licenseInfo = LicenseGate.shared.info
@@ -232,7 +238,7 @@ struct SettingsView: View {
                 .frame(width: 60, height: 60)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
-                Text("云析 YunX").font(.title3.bold())
+                Text("云析 YunX").font(.title3.fontWeight(.bold))
                 Text("网盘 / 视频解析下载 · iOS 版").font(.subheadline).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     Tag(text: "已完成 \(downloads.completed.count)", color: settings.accent.color)

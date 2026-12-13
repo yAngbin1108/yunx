@@ -251,7 +251,6 @@ struct LicenseActivationView: View {
                         .padding(.bottom, 40)
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
         .onAppear { focused = true }
     }

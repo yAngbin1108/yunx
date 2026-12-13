@@ -5,9 +5,9 @@ import SwiftUI
 struct VideoResultView: View {
     let result: VideoParseResult
 
-    @Environment(DownloadManager.self) private var downloads
-    @Environment(ToastCenter.self) private var toast
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var downloads
+    @EnvironmentObject private var toast
+    @EnvironmentObject private var settings
     @State private var expanded = false
     @State private var playing: VideoMedia?
     @State private var viewerIndex: Int?
@@ -38,11 +38,12 @@ struct VideoResultView: View {
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     if !result.url.isEmpty, let url = URL(string: result.url) {
-                        ShareLink(item: url) { Label("分享原链接", systemImage: "square.and.arrow.up") }
+                        ShareButton(url: url) { Label("分享原链接", systemImage: "square.and.arrow.up") }
                         Button { UIPasteboard.general.string = result.url } label: { Label("复制原链接", systemImage: "link") }
                     }
                     if !result.text.isEmpty {
@@ -93,7 +94,7 @@ struct VideoResultView: View {
                     if !result.images.isEmpty { Tag(text: "图片 \(result.images.count)", color: .white) }
                 }
                 Text(result.title.isEmpty ? "无标题" : result.title)
-                    .font(.title3.bold())
+                    .font(.title3.fontWeight(.bold))
                     .lineLimit(3)
             }
             .foregroundStyle(.white)

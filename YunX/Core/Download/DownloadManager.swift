@@ -1,5 +1,6 @@
 // YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
 import Foundation
+import Combine
 import Observation
 import UIKit
 
@@ -65,20 +66,19 @@ struct DownloadItem: Codable, Identifiable, Hashable {
 ///
 /// 下载目录在 Documents/云析 下，开启了 UIFileSharingEnabled，用户可在「文件」App 里直接看到。
 @MainActor
-@Observable
-final class DownloadManager {
+final class DownloadManager: ObservableObject {
     private(set) var items: [DownloadItem] = []
     private(set) var speeds: [UUID: Double] = [:]
 
-    @ObservationIgnored var maxConcurrent: @MainActor () -> Int = { 3 }
-    @ObservationIgnored var autoSaveToPhotos: @MainActor () -> Bool = { false }
+     var maxConcurrent: @MainActor () -> Int = { 3 }
+     var autoSaveToPhotos: @MainActor () -> Bool = { false }
     /// 直链过期重新取链时用来获取对应平台的账号 Cookie（由 App 注入）
-    @ObservationIgnored var cookieProvider: @MainActor (SharePlatform) -> String = { _ in "" }
+     var cookieProvider: @MainActor (SharePlatform) -> String = { _ in "" }
     /// 设置在页面里改动后同步（含连接数）
-    @ObservationIgnored var onSettingsChanged: @MainActor () -> Void = {}
-    @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var lastTick: [UUID: (time: Date, bytes: Int64)] = [:]
-    @ObservationIgnored private let stateFile: URL
+     var onSettingsChanged: @MainActor () -> Void = {}
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var lastTick: [UUID: (time: Date, bytes: Int64)] = [:]
+    private let stateFile: URL
 
     static var downloadDirectory: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

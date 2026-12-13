@@ -4,7 +4,7 @@ import SwiftUI
 /// 本机 FairPlay 解密：只处理「本机账号已购买并下载」的加密 IPA。
 /// 机制：PROT_READ 映射 → mremap_encrypted(cryptid 2) → fairplayd 就地解密。
 struct DecryptLabView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings
 
     @State private var env: [String] = []
     @State private var ipas: [URL] = []
@@ -31,7 +31,6 @@ struct DecryptLabView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
         }
-        .scrollContentBackground(.hidden)
         .background(AppBackground())
         .navigationTitle("解密实验室")
         .navigationBarTitleDisplayMode(.inline)
@@ -167,7 +166,7 @@ struct DecryptLabView: View {
                         Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
                         Text(output.lastPathComponent).font(.caption).lineLimit(1)
                         Spacer()
-                        ShareLink(item: output) { Text("分享").font(.caption) }
+                        ShareButton(url: output) { Text("分享").font(.caption) }
                     }
                 }
             }

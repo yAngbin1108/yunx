@@ -1,15 +1,16 @@
 // YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
 import SwiftUI
+import Combine
 
 @main
 struct YunXApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var settings = SettingsStore()
-    @State private var accounts = AccountStore()
-    @State private var downloads = DownloadManager()
-    @State private var history = HistoryStore()
-    @State private var toast = ToastCenter()
-    @State private var router = AppRouter()
+    @StateObject private var settings = SettingsStore()
+    @StateObject private var accounts = AccountStore()
+    @StateObject private var downloads = DownloadManager()
+    @StateObject private var history = HistoryStore()
+    @StateObject private var toast = ToastCenter()
+    @StateObject private var router = AppRouter()
 
     var body: some Scene {
         WindowGroup {
@@ -38,12 +39,11 @@ struct YunXApp: App {
 enum AppTab: Hashable { case resolve, accounts, downloads, settings }
 
 @MainActor
-@Observable
-final class AppRouter {
-    var tab: AppTab = .resolve
+final class AppRouter: ObservableObject {
+    @Published var tab: AppTab = .resolve
     /// 待填入解析页的文本（深链 / 剪贴板）；解析页消费后清空
-    var pendingInput: String?
-    var autoStart = false
+    @Published var pendingInput: String?
+    @Published var autoStart = false
 
     /// yunx://resolve?url=<分享链接>
     func handle(_ url: URL) {
@@ -62,14 +62,14 @@ final class AppRouter {
 }
 
 struct RootView: View {
-    @Environment(SettingsStore.self) private var settings
-    @Environment(DownloadManager.self) private var downloads
-    @Environment(AppRouter.self) private var router
+    @EnvironmentObject private var settings
+    @EnvironmentObject private var downloads
+    @EnvironmentObject private var router
     @Environment(\.scenePhase) private var scenePhase
     @State private var clipboardHint = false
 
     var body: some View {
-        @Bindable var router = router
+        @ObservedObject var router: AppRouter
         TabView(selection: $router.tab) {
             ResolveView()
                 .tabItem { Label("解析", systemImage: "link") }
@@ -99,7 +99,7 @@ struct RootView: View {
             WelcomeSheet()
                 .interactiveDismissDisabled()
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { phase in
             switch phase {
             case .active: detectClipboard()
             case .background: downloads.persist()
@@ -127,8 +127,8 @@ struct RootView: View {
 struct ClipboardBanner: View {
     @MainActor static var lastHandledChange = -1
     @Binding var isPresented: Bool
-    @Environment(AppRouter.self) private var router
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var router
+    @EnvironmentObject private var settings
 
     var body: some View {
         HStack(spacing: 12) {
@@ -167,7 +167,7 @@ struct ClipboardBanner: View {
 }
 
 struct WelcomeSheet: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings
 
     var body: some View {
         VStack(spacing: 24) {
@@ -178,7 +178,7 @@ struct WelcomeSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .shadow(color: settings.accent.color.opacity(0.4), radius: 20, y: 10)
             VStack(spacing: 8) {
-                Text("欢迎使用云析").font(.largeTitle.bold())
+                Text("欢迎使用云析").font(.largeTitle.fontWeight(.bold))
                 Text("粘贴分享链接，直接高速下载").foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 16) {

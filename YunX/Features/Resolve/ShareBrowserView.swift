@@ -5,10 +5,10 @@ import SwiftUI
 struct ShareBrowserView: View {
     let session: ShareSession
 
-    @Environment(AccountStore.self) private var accounts
-    @Environment(DownloadManager.self) private var downloads
-    @Environment(ToastCenter.self) private var toast
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var accounts
+    @EnvironmentObject private var downloads
+    @EnvironmentObject private var toast
+    @EnvironmentObject private var settings
 
     private struct Crumb: Hashable { let id: String; let name: String }
 
@@ -54,16 +54,16 @@ struct ShareBrowserView: View {
                 if isLoading {
                     ForEach(0..<6, id: \.self) { _ in skeletonRow }
                 } else if let loadError {
-                    ContentUnavailableView {
-                        Label("加载失败", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(loadError)
-                    } actions: {
+                    CompatUnavailableView(
+                        title: Text("加载失败"),
+                        systemImage: "wifi.exclamationmark",
+                        message: Text(loadError)
+                    ) {
                         Button("重试") { Task { await load() } }.buttonStyle(.borderedProminent)
                     }
                     .listRowBackground(Color.clear)
                 } else if visible.isEmpty {
-                    ContentUnavailableView(query.isEmpty ? "空文件夹" : "没有匹配的文件", systemImage: query.isEmpty ? "folder" : "magnifyingglass")
+                    CompatUnavailableView(query.isEmpty ? "空文件夹" : "没有匹配的文件", systemImage: query.isEmpty ? "folder" : "magnifyingglass")
                         .listRowBackground(Color.clear)
                 } else {
                     ForEach(visible) { file in row(file) }
@@ -71,7 +71,6 @@ struct ShareBrowserView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
         .background(AppBackground())
         .navigationTitle(crumbs.last?.name ?? session.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -211,7 +210,7 @@ struct ShareBrowserView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .navigationBarTrailing) {
             if !downloadable.isEmpty {
                 Button(selecting ? "完成" : "选择") {
                     withAnimation(.snappy) {

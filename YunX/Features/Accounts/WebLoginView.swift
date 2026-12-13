@@ -1,5 +1,6 @@
 // YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
 import SwiftUI
+import Combine
 import WebKit
 
 /// 网页登录：在独立（非持久化）的 WKWebView 里打开平台登录页，轮询 Cookie，
@@ -8,13 +9,13 @@ struct WebLoginView: View {
     let key: AccountKey
     var onManual: () -> Void
 
-    @Environment(AccountStore.self) private var accounts
-    @Environment(ToastCenter.self) private var toast
+    @EnvironmentObject private var accounts
+    @EnvironmentObject private var toast
     @Environment(\.dismiss) private var dismiss
-    @State private var controller = WebLoginController()
+    @StateObject private var controller = WebLoginController()
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             ZStack(alignment: .top) {
                 WebViewContainer(controller: controller)
                     .ignoresSafeArea(edges: .bottom)
@@ -40,7 +41,7 @@ struct WebLoginView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button { controller.reload() } label: { Label("刷新页面", systemImage: "arrow.clockwise") }
                         Button {
@@ -63,20 +64,19 @@ struct WebLoginView: View {
 }
 
 @MainActor
-@Observable
-final class WebLoginController: NSObject, WKNavigationDelegate {
+final class WebLoginController: NSObject, ObservableObject, WKNavigationDelegate {
     enum Status { case waiting, checking, failed }
 
-    var progress: Double = 0
-    var status: Status = .waiting
-    var statusText = "登录成功后会自动识别"
+    @Published var progress: Double = 0
+    @Published var status: Status = .waiting
+    @Published var statusText = "登录成功后会自动识别"
 
-    @ObservationIgnored var onSuccess: ((String, String) -> Void)?
-    @ObservationIgnored let webView: WKWebView
-    @ObservationIgnored private var key: AccountKey?
-    @ObservationIgnored private var poller: Task<Void, Never>?
-    @ObservationIgnored private var observation: NSKeyValueObservation?
-    @ObservationIgnored private var done = false
+    var onSuccess: ((String, String) -> Void)?
+    let webView: WKWebView
+    private var key: AccountKey?
+    private var poller: Task<Void, Never>?
+    private var observation: NSKeyValueObservation?
+    private var done = false
 
     override init() {
         let config = WKWebViewConfiguration()

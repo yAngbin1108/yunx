@@ -4,8 +4,8 @@ import QuickLook
 import UIKit
 
 struct AppDataView: View {
-    @Environment(SettingsStore.self) private var settings
-    @State private var service = AppDataService.shared
+    @EnvironmentObject private var settings
+    @ObservedObject private var service = AppDataService.shared
     @State private var search = ""
 
     private var filtered: [InstalledApp] {
@@ -28,7 +28,7 @@ struct AppDataView: View {
         .navigationTitle("应用数据")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button { service.reload() } label: { Image(systemName: "arrow.clockwise") }
             }
         }
@@ -119,7 +119,6 @@ struct AppDataView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
         }
-        .scrollContentBackground(.hidden)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索应用")
     }
 }
@@ -128,8 +127,8 @@ struct AppDataView: View {
 
 struct AppContainerView: View {
     let app: InstalledApp
-    @Environment(SettingsStore.self) private var settings
-    @State private var service = AppDataService.shared
+    @EnvironmentObject private var settings
+    @ObservedObject private var service = AppDataService.shared
     @State private var path: String
     @State private var entries: [ContainerEntry] = []
     @State private var busy = false
@@ -193,11 +192,10 @@ struct AppContainerView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
         }
-        .scrollContentBackground(.hidden)
         .navigationTitle(app.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     Button {
                         exportCurrent()

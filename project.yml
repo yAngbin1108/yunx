@@ -3,7 +3,7 @@ name: YunX
 options:
   bundleIdPrefix: com.yunx
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "15.0"
   createIntermediateGroups: true
 settings:
   base:

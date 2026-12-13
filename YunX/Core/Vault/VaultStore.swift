@@ -9,6 +9,7 @@
 //   * 每次改动都原子写回 index（先写 .tmp 再 replace）
 //   * 锁屏 / 退到后台超过 60 秒自动 lock()，内存里的密钥直接丢弃
 import Foundation
+import Combine
 import CryptoKit
 import Observation
 
@@ -31,8 +32,7 @@ struct VaultItem: Codable, Identifiable, Equatable {
 }
 
 @MainActor
-@Observable
-final class VaultStore {
+final class VaultStore: ObservableObject {
     static let shared = VaultStore()
 
     private(set) var items: [VaultItem] = []

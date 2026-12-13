@@ -1,5 +1,6 @@
 // YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
 import SwiftUI
+import Combine
 
 enum ResolveRoute: Hashable {
     case share(ShareSession)
@@ -7,14 +8,25 @@ enum ResolveRoute: Hashable {
 }
 
 @MainActor
-@Observable
-final class ResolveModel {
-    var input = ""
-    var pwd = ""
-    var isLoading = false
-    var path: [ResolveRoute] = []
-    var successTick = 0
-    @ObservationIgnored private var task: Task<Void, Never>?
+final class ResolveModel: ObservableObject {
+    @Published var input = ""
+    @Published var pwd = ""
+    @Published var isLoading = false
+    @Published var path: [ResolveRoute] = []
+    @Published var successTick = 0
+    /// 消费深链/剪贴板带过来的待解析文本（iOS 15 没有 onChange(initial:)，由 onAppear 补一次）
+    private func consumePendingInput(_ text: String?) {
+        guard let text else { return }
+        model.input = text
+        router.pendingInput = nil
+        if router.autoStart {
+            router.autoStart = false
+            model.path.removeAll()
+            start()
+        }
+    }
+
+    private var task: Task<Void, Never>?
 
     var detected: DetectedLink? { DetectedLink.detect(input) }
 
@@ -72,16 +84,16 @@ final class ResolveModel {
 }
 
 struct ResolveView: View {
-    @Environment(AccountStore.self) private var accounts
-    @Environment(HistoryStore.self) private var history
-    @Environment(ToastCenter.self) private var toast
-    @Environment(AppRouter.self) private var router
-    @Environment(SettingsStore.self) private var settings
-    @State private var model = ResolveModel()
+    @EnvironmentObject private var accounts
+    @EnvironmentObject private var history
+    @EnvironmentObject private var toast
+    @EnvironmentObject private var router
+    @EnvironmentObject private var settings
+    @StateObject private var model = ResolveModel()
     @FocusState private var focused: Bool
 
     var body: some View {
-        NavigationStack(path: $model.path) {
+        NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     header
@@ -92,9 +104,8 @@ struct ResolveView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 32)
             }
-            .scrollDismissesKeyboard(.interactively)
             .background(AppBackground())
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarHidden(true)
             .navigationDestination(for: ResolveRoute.self) { route in
                 switch route {
                 case .share(let session): ShareBrowserView(session: session)
@@ -102,16 +113,14 @@ struct ResolveView: View {
                 }
             }
         }
-        .sensoryFeedback(.success, trigger: model.successTick)
-        .onChange(of: router.pendingInput, initial: true) { _, text in
-            guard let text else { return }
-            model.input = text
-            router.pendingInput = nil
-            if router.autoStart {
-                router.autoStart = false
-                model.path.removeAll()
-                start()
-            }
+        .onChange(of: router.pendingInput) { text in
+            consumePendingInput(text)
+        }
+        .onChange(of: model.successTick) { _ in
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        .onAppear {
+            consumePendingInput(router.pendingInput)
         }
     }
 
@@ -145,7 +154,7 @@ struct ResolveView: View {
     // MARK: 输入卡片
 
     private var inputCard: some View {
-        @Bindable var model = model
+        @ObservedObject var model: ResolveModel
         return GlassCard(padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 ZStack(alignment: .topLeading) {

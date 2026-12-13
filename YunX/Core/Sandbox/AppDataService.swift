@@ -3,6 +3,7 @@
 // 走 worse_query 通道（iOS 26+）；iOS 17/18 需要内核解锁，本模块不集成。
 // 所有操作都是只读：列目录、预览、导出。不提供写入/删除。
 import Foundation
+import Combine
 import Observation
 
 struct InstalledApp: Identifiable, Hashable {
@@ -23,8 +24,7 @@ struct ContainerEntry: Identifiable, Hashable {
 }
 
 @MainActor
-@Observable
-final class AppDataService {
+final class AppDataService: ObservableObject {
     static let shared = AppDataService()
 
     private(set) var apps: [InstalledApp] = []

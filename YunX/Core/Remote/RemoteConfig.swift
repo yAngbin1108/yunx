@@ -9,6 +9,7 @@
 //   * 验签失败一律丢弃（含缓存），退回上一次已验证的配置或内置默认值
 //   * 只允许 https；host 改写只改 scheme+host+port，路径沿用原请求
 import Foundation
+import Combine
 import CryptoKit
 
 // MARK: - 配置模型
@@ -163,8 +164,7 @@ enum HostOverrides {
 // MARK: - 服务
 
 @MainActor
-@Observable
-final class RemoteConfigService {
+final class RemoteConfigService: ObservableObject {
     static let shared = RemoteConfigService()
 
     private(set) var config: RemoteConfig = .empty

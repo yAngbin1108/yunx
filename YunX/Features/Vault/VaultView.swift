@@ -6,7 +6,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct VaultView: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var store = VaultStore.shared
@@ -46,7 +46,7 @@ struct VaultView: View {
         .background(AppBackground())
         .navigationTitle("隐私空间")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { phase in
             store.handleScenePhase(phase == .active)
         }
         .alert("出错了", isPresented: $showError) {
@@ -210,9 +210,8 @@ struct VaultView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
         }
-        .scrollContentBackground(.hidden)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     refreshInbox()
                     showImport = true
@@ -222,7 +221,7 @@ struct VaultView: View {
                 .disabled(store.working)
             }
         }
-        .onChange(of: pickerItems) { _, newValue in
+        .onChange(of: pickerItems) { newValue in
             guard !newValue.isEmpty else { return }
             Task { await importPhotos(newValue) }
         }
@@ -336,7 +335,7 @@ struct VaultView: View {
     // MARK: - 弹层
 
     private var recoverySheet: some View {
-        NavigationStack {
+        NavigationView {
             ScrollView {
                 VStack(spacing: 16) {
                     GlassCard {
@@ -391,7 +390,7 @@ struct VaultView: View {
     }
 
     private var importSheet: some View {
-        NavigationStack {
+        NavigationView {
             List {
                 Section {
                     if inbox.isEmpty {
@@ -455,7 +454,7 @@ struct VaultView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { showImport = false }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         refreshInbox()
                     } label: { Image(systemName: "arrow.clockwise") }
@@ -464,11 +463,10 @@ struct VaultView: View {
             .onAppear { refreshInbox() }
             .refreshable { refreshInbox() }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private var changePasswordSheet: some View {
-        NavigationStack {
+        NavigationView {
             Form {
                 Section {
                     SecureField("新密码（至少 6 位）", text: $changeNew)
@@ -498,7 +496,7 @@ struct VaultView: View {
             Image(systemName: "key.viewfinder")
                 .font(.system(size: 44))
                 .foregroundStyle(settings.accent.color)
-            Text("保存好恢复码").font(.title3.bold())
+            Text("保存好恢复码").font(.title3.fontWeight(.bold))
             Text(recoveryCode)
                 .font(.title3.monospaced().weight(.semibold))
                 .padding()
@@ -515,7 +513,6 @@ struct VaultView: View {
             }
         }
         .padding(24)
-        .presentationDetents([.height(420)])
     }
 
     // MARK: - 动作

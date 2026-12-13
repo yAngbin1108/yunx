@@ -3,9 +3,9 @@ import QuickLook
 import SwiftUI
 
 struct DownloadsView: View {
-    @Environment(DownloadManager.self) private var downloads
-    @Environment(ToastCenter.self) private var toast
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var downloads
+    @EnvironmentObject private var toast
+    @EnvironmentObject private var settings
 
     enum Segment: String, CaseIterable { case active = "进行中", completed = "已完成" }
 
@@ -16,7 +16,7 @@ struct DownloadsView: View {
     private var list: [DownloadItem] { segment == .active ? downloads.active : downloads.completed }
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             List {
                 Section {
                     summary
@@ -24,16 +24,32 @@ struct DownloadsView: View {
                         .listRowBackground(Color.clear)
                 }
                 Section {
-                    Picker("", selection: $segment) {
-                        ForEach(Segment.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    // iOS 15 没有 Picker 的 section 选中态，用自定义分段控件代替
+                    HStack(spacing: 4) {
+                        ForEach(Segment.allCases, id: \.self) { seg in
+                            Text(seg.rawValue)
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(segment == seg ? settings.accent.color.opacity(0.18) : Color.clear)
+                                )
+                                .foregroundStyle(segment == seg ? settings.accent.color : Color.secondary)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.snappy) { segment = seg }
+                                }
+                        }
                     }
-                    .pickerStyle(.segmented)
+                    .padding(4)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 }
                 Section {
                     if list.isEmpty {
-                        ContentUnavailableView(
+                        CompatUnavailableView(
                             segment == .active ? "没有进行中的任务" : "还没有下载完成的文件",
                             systemImage: segment == .active ? "arrow.down.circle.dotted" : "tray",
                             description: Text(segment == .active ? "在「解析」页粘贴链接，选择文件即可开始下载" : "下载完成的文件也可以在「文件」App › 我的 iPhone › 云析 中找到")
@@ -59,11 +75,10 @@ struct DownloadsView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
             .background(AppBackground())
             .navigationTitle("下载")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button { downloads.resumeAll() } label: { Label("全部开始", systemImage: "play.fill") }
                         Button { downloads.pauseAll() } label: { Label("全部暂停", systemImage: "pause.fill") }
@@ -94,7 +109,6 @@ struct DownloadsView: View {
                 Image(systemName: downloads.runningCount > 0 ? "arrow.down" : "checkmark")
                     .font(.headline)
                     .foregroundStyle(settings.accent.color)
-                    .symbolEffect(.bounce, value: downloads.runningCount)
             }
             .frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 4) {
@@ -120,7 +134,7 @@ struct DownloadsView: View {
     private func menu(_ item: DownloadItem) -> some View {
         if item.state == .completed, let url = downloads.localURL(item) {
             Button { previewURL = url } label: { Label("预览", systemImage: "eye") }
-            ShareLink(item: url) { Label("分享 / 存储到文件", systemImage: "square.and.arrow.up") }
+            ShareButton(url: url) { Label("分享 / 存储到文件", systemImage: "square.and.arrow.up") }
             if item.fileKind == .image || item.fileKind == .video {
                 Button {
                     Task {
@@ -149,7 +163,7 @@ private struct DownloadRow: View {
     let item: DownloadItem
     let speed: Double
     let action: () -> Void
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings
 
     var body: some View {
         HStack(spacing: 12) {
@@ -177,7 +191,6 @@ private struct DownloadRow: View {
                     .font(.system(size: 30))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(item.state == .failed ? Color.orange : settings.accent.color)
-                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
         }

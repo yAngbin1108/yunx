@@ -66,7 +66,7 @@ struct MediaPlayerSheet: View {
     @State private var player: AVPlayer?
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if let player {
@@ -78,8 +78,9 @@ struct MediaPlayerSheet: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }
                 }
             }
@@ -124,7 +125,7 @@ struct ImageViewer: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             TabView(selection: $index) {
                 ForEach(Array(medias.enumerated()), id: \.offset) { offset, media in
                     ZoomableImage(media: media).tag(offset)
@@ -135,10 +136,11 @@ struct ImageViewer: View {
             .navigationTitle("\(index + 1) / \(medias.count)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("关闭") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarLeading) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         onDownload(medias[index])
                     } label: {

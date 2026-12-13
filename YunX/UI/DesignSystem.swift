@@ -1,11 +1,12 @@
 // YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
 import SwiftUI
+import Combine
 
 // MARK: - 背景
 
 /// 全局背景：系统分组背景 + 两团随主题色变化的柔光，让玻璃卡片有东西可「透」
 struct AppBackground: View {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -69,7 +70,7 @@ struct SectionHeader: View {
 // MARK: - 按钮
 
 struct GradientButtonStyle: ButtonStyle {
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -166,7 +167,7 @@ struct Tag: View {
 struct ProgressCapsule: View {
     let value: Double
     var indeterminate = false
-    @Environment(SettingsStore.self) private var settings
+    @EnvironmentObject private var settings
     @State private var phase: CGFloat = -1
 
     var body: some View {
@@ -203,10 +204,9 @@ struct Toast: Equatable {
 }
 
 @MainActor
-@Observable
-final class ToastCenter {
-    var current: Toast?
-    @ObservationIgnored private var hideTask: Task<Void, Never>?
+final class ToastCenter: ObservableObject {
+    @Published var current: Toast?
+    private var hideTask: Task<Void, Never>?
 
     func show(_ message: String, _ style: Toast.Style = .info) {
         hideTask?.cancel()
@@ -220,7 +220,7 @@ final class ToastCenter {
 }
 
 struct ToastOverlay: View {
-    @Environment(ToastCenter.self) private var center
+    @EnvironmentObject private var center
 
     var body: some View {
         VStack {
@@ -256,5 +256,74 @@ struct ToastOverlay: View {
         case .error: return .orange
         case .info: return .accentColor
         }
+    }
+}
+
+
+// MARK: - iOS 15 兼容：ContentUnavailableView（iOS 17 才有）
+/// 简化版：标题 + 图标 + 说明 + 可选操作区
+struct CompatUnavailableView<Actions: View>: View {
+    let title: Text
+    let systemImage: String?
+    let message: Text?
+    let actions: Actions
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 44, weight: .regular))
+                    .foregroundStyle(.secondary)
+            }
+            title.font(.title3.weight(.semibold))
+            if let message { message.font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            actions
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(28)
+    }
+}
+
+extension CompatUnavailableView where Actions == EmptyView {
+    init(_ title: String, systemImage: String? = nil, description: Text? = nil) {
+        self.init(title: Text(title), systemImage: systemImage, message: description, actions: EmptyView())
+    }
+    init(_ title: String, systemImage: String? = nil, description: String) {
+        self.init(title: Text(title), systemImage: systemImage, message: Text(description), actions: EmptyView())
+    }
+}
+
+extension CompatUnavailableView {
+    init(title: Text, systemImage: String? = nil, message: Text? = nil, @ViewBuilder actions: () -> Actions) {
+        self.title = title
+        self.systemImage = systemImage
+        self.message = message
+        self.actions = actions()
+    }
+}
+
+// MARK: - iOS 15 兼容：分享面板（iOS 16 的 ShareLink 在 iOS 15 不存在）
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// ShareLink 的替代：点按弹出系统分享面板
+struct ShareButton<Label: View>: View {
+    let url: URL
+    @ViewBuilder let label: () -> Label
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: { label() }
+            .sheet(isPresented: $showing) { ShareSheet(items: [url]) }
+    }
+
+    init(url: URL, @ViewBuilder label: @escaping () -> Label) {
+        self.url = url
+        self.label = label
     }
 }

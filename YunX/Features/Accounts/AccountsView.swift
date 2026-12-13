@@ -2,8 +2,8 @@
 import SwiftUI
 
 struct AccountsView: View {
-    @Environment(AccountStore.self) private var accounts
-    @Environment(ToastCenter.self) private var toast
+    @EnvironmentObject private var accounts
+    @EnvironmentObject private var toast
 
     @State private var loginTarget: LoginTarget?
     @State private var manualTarget: LoginTarget?
@@ -45,7 +45,7 @@ struct AccountsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             List {
                 Section {
                     ForEach(driveEntries) { row($0) }
@@ -59,7 +59,6 @@ struct AccountsView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
             .background(AppBackground())
             .navigationTitle("账号")
             .sheet(item: $loginTarget) { target in
@@ -126,14 +125,14 @@ struct AccountsView: View {
 /// 手动填写 Cookie（Pixiv 只能这样登录；其它平台作为网页登录失败时的备用方案）
 struct ManualCookieView: View {
     let key: AccountKey
-    @Environment(AccountStore.self) private var accounts
-    @Environment(ToastCenter.self) private var toast
+    @EnvironmentObject private var accounts
+    @EnvironmentObject private var toast
     @Environment(\.dismiss) private var dismiss
     @State private var cookie = ""
     @State private var checking = false
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             Form {
                 Section {
                     TextEditor(text: $cookie)
@@ -180,8 +179,8 @@ struct ManualCookieView: View {
 /// 账号密码登录（123 云盘等不走网页登录的平台）
 struct PasswordLoginView: View {
     let key: AccountKey
-    @Environment(AccountStore.self) private var accounts
-    @Environment(ToastCenter.self) private var toast
+    @EnvironmentObject private var accounts
+    @EnvironmentObject private var toast
     @Environment(\.dismiss) private var dismiss
     @State private var account = ""
     @State private var password = ""
@@ -189,7 +188,7 @@ struct PasswordLoginView: View {
     @State private var errorText: String?
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             Form {
                 Section {
                     HStack {
@@ -220,7 +219,7 @@ struct PasswordLoginView: View {
                     } label: {
                         HStack {
                             Spacer()
-                            if working { ProgressView() } else { Text("登录").bold() }
+                            if working { ProgressView() } else { Text("登录").fontWeight(.bold) }
                             Spacer()
                         }
                     }
