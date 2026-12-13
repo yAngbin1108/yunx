@@ -62,9 +62,9 @@ final class AppRouter: ObservableObject {
 }
 
 struct RootView: View {
-    @EnvironmentObject private var settings
-    @EnvironmentObject private var downloads
-    @EnvironmentObject private var router
+    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var downloads: downloads
+    @EnvironmentObject private var router: router
     @Environment(\.scenePhase) private var scenePhase
     @State private var clipboardHint = false
 
@@ -127,8 +127,8 @@ struct RootView: View {
 struct ClipboardBanner: View {
     @MainActor static var lastHandledChange = -1
     @Binding var isPresented: Bool
-    @EnvironmentObject private var router
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var router: router
+    @EnvironmentObject private var settings: settings
 
     var body: some View {
         HStack(spacing: 12) {
@@ -167,7 +167,7 @@ struct ClipboardBanner: View {
 }
 
 struct WelcomeSheet: View {
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: settings
 
     var body: some View {
         VStack(spacing: 24) {
@@ -178,7 +178,7 @@ struct WelcomeSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .shadow(color: settings.accent.color.opacity(0.4), radius: 20, y: 10)
             VStack(spacing: 8) {
-                Text("欢迎使用云析").font(.largeTitle.fontWeight(.bold))
+                Text("欢迎使用云析").font(.largeTitle.bold())
                 Text("粘贴分享链接，直接高速下载").foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 16) {

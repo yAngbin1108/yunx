@@ -6,7 +6,7 @@ import Combine
 
 /// 全局背景：系统分组背景 + 两团随主题色变化的柔光，让玻璃卡片有东西可「透」
 struct AppBackground: View {
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: settings
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -70,7 +70,7 @@ struct SectionHeader: View {
 // MARK: - 按钮
 
 struct GradientButtonStyle: ButtonStyle {
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: settings
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -167,7 +167,7 @@ struct Tag: View {
 struct ProgressCapsule: View {
     let value: Double
     var indeterminate = false
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: settings
     @State private var phase: CGFloat = -1
 
     var body: some View {
@@ -220,7 +220,7 @@ final class ToastCenter: ObservableObject {
 }
 
 struct ToastOverlay: View {
-    @EnvironmentObject private var center
+    @EnvironmentObject private var center: center
 
     var body: some View {
         VStack {

@@ -3,9 +3,9 @@ import QuickLook
 import SwiftUI
 
 struct DownloadsView: View {
-    @EnvironmentObject private var downloads
-    @EnvironmentObject private var toast
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var downloads: downloads
+    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var settings: settings
 
     enum Segment: String, CaseIterable { case active = "进行中", completed = "已完成" }
 
@@ -163,7 +163,7 @@ private struct DownloadRow: View {
     let item: DownloadItem
     let speed: Double
     let action: () -> Void
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: settings
 
     var body: some View {
         HStack(spacing: 12) {

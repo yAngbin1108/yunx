@@ -4,7 +4,7 @@ import QuickLook
 import UIKit
 
 struct AppDataView: View {
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: settings
     @ObservedObject private var service = AppDataService.shared
     @State private var search = ""
 
@@ -127,7 +127,7 @@ struct AppDataView: View {
 
 struct AppContainerView: View {
     let app: InstalledApp
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: settings
     @ObservedObject private var service = AppDataService.shared
     @State private var path: String
     @State private var entries: [ContainerEntry] = []
@@ -170,7 +170,7 @@ struct AppContainerView: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: entry.isDirectory ? "folder" : "doc")
-                                    .foregroundStyle(entry.isDirectory ? settings.accent.color : .secondary)
+                                    .foregroundStyle(entry.isDirectory ? AnyShapeStyle(settings.accent.color) : AnyShapeStyle(Color.secondary))
                                     .frame(width: 26)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.name).font(.subheadline).lineLimit(1)

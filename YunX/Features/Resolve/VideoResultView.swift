@@ -5,9 +5,9 @@ import SwiftUI
 struct VideoResultView: View {
     let result: VideoParseResult
 
-    @EnvironmentObject private var downloads
-    @EnvironmentObject private var toast
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var downloads: downloads
+    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var settings: settings
     @State private var expanded = false
     @State private var playing: VideoMedia?
     @State private var viewerIndex: Int?
@@ -37,7 +37,6 @@ struct VideoResultView: View {
         .background(AppBackground())
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -94,7 +93,7 @@ struct VideoResultView: View {
                     if !result.images.isEmpty { Tag(text: "图片 \(result.images.count)", color: .white) }
                 }
                 Text(result.title.isEmpty ? "无标题" : result.title)
-                    .font(.title3.fontWeight(.bold))
+                    .font(.title3.bold())
                     .lineLimit(3)
             }
             .foregroundStyle(.white)

@@ -4,7 +4,7 @@ import SwiftUI
 /// 本机 FairPlay 解密：只处理「本机账号已购买并下载」的加密 IPA。
 /// 机制：PROT_READ 映射 → mremap_encrypted(cryptid 2) → fairplayd 就地解密。
 struct DecryptLabView: View {
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: settings
 
     @State private var env: [String] = []
     @State private var ipas: [URL] = []

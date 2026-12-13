@@ -150,7 +150,7 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 final class SettingsStore: ObservableObject {
     private let defaults = UserDefaults.standard
 
-    // 被观察的存储属性 + 对外的计算属性（setter 里落盘），不依赖 @Observable 下 didSet 的行为
+    // 被观察的存储属性 + 对外的计算属性（setter 里落盘并推送变更）
     @Published private var storedAccent: AccentTheme
     @Published private var storedAppearance: AppearanceMode
     @Published private var storedMaxConcurrent: Int
@@ -215,8 +215,8 @@ struct HistoryEntry: Codable, Identifiable, Hashable {
 }
 
 @MainActor
-final class HistoryStore {
-    private(set) var entries: [HistoryEntry] = []
+final class HistoryStore: ObservableObject {
+    @Published private(set) var entries: [HistoryEntry] = []
      private let key = "history"
 
     init() {

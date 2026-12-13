@@ -77,7 +77,6 @@ struct MediaPlayerSheet: View {
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -135,9 +134,7 @@ struct ImageViewer: View {
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("\(index + 1) / \(medias.count)")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .navigationBarTrailing) {

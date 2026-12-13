@@ -151,8 +151,7 @@ struct LicenseActivationView: View {
                         TextField("", text: Binding(
                             get: { code },
                             set: { code = Self.format($0) }
-                        ), prompt: Text("XXXX-XXXX-XXXX-XXXX")
-                            .foregroundStyle(.white.opacity(0.28)))
+                        ), prompt: Text("XXXX-XXXX-XXXX-XXXX"))
                             .font(.system(size: 20, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white)
                             .textInputAutocapitalization(.characters)

@@ -3,10 +3,10 @@ import SwiftUI
 import UIKit
 
 struct SettingsView: View {
-    @EnvironmentObject private var settings
-    @EnvironmentObject private var downloads
-    @EnvironmentObject private var history
-    @EnvironmentObject private var toast
+    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var downloads: downloads
+    @EnvironmentObject private var history: history
+    @EnvironmentObject private var toast: toast
     @State private var remote = RemoteConfigService.shared
     /// 卡密授权信息（到期时间）；心跳续票后由 .licenseInfoUpdated 通知刷新
     @State private var licenseInfo: LicenseInfo? = LicenseGate.shared.info
@@ -238,7 +238,7 @@ struct SettingsView: View {
                 .frame(width: 60, height: 60)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
-                Text("云析 YunX").font(.title3.fontWeight(.bold))
+                Text("云析 YunX").font(.title3.bold())
                 Text("网盘 / 视频解析下载 · iOS 版").font(.subheadline).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     Tag(text: "已完成 \(downloads.completed.count)", color: settings.accent.color)

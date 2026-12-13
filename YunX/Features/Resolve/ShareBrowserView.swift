@@ -5,10 +5,10 @@ import SwiftUI
 struct ShareBrowserView: View {
     let session: ShareSession
 
-    @EnvironmentObject private var accounts
-    @EnvironmentObject private var downloads
-    @EnvironmentObject private var toast
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var accounts: accounts
+    @EnvironmentObject private var downloads: downloads
+    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var settings: settings
 
     private struct Crumb: Hashable { let id: String; let name: String }
 
@@ -28,7 +28,7 @@ struct ShareBrowserView: View {
         let link: DownloadLink
     }
 
-    private var cookie: String { accounts.cookie(.drive(session.platform)) }
+    private var cookie: String { accounts.cookie(AccountKey.drive(session.platform)) }
     private var resolver: ShareResolver? { try? ShareResolvers.resolver(for: session.platform) }
 
     private var visible: [ShareFile] {

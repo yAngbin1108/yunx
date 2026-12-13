@@ -1,5 +1,6 @@
 // YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
 import SwiftUI
+import UIKit
 import Combine
 
 enum ResolveRoute: Hashable {
@@ -14,18 +15,6 @@ final class ResolveModel: ObservableObject {
     @Published var isLoading = false
     @Published var path: [ResolveRoute] = []
     @Published var successTick = 0
-    /// 消费深链/剪贴板带过来的待解析文本（iOS 15 没有 onChange(initial:)，由 onAppear 补一次）
-    private func consumePendingInput(_ text: String?) {
-        guard let text else { return }
-        model.input = text
-        router.pendingInput = nil
-        if router.autoStart {
-            router.autoStart = false
-            model.path.removeAll()
-            start()
-        }
-    }
-
     private var task: Task<Void, Never>?
 
     var detected: DetectedLink? { DetectedLink.detect(input) }
@@ -84,11 +73,11 @@ final class ResolveModel: ObservableObject {
 }
 
 struct ResolveView: View {
-    @EnvironmentObject private var accounts
-    @EnvironmentObject private var history
-    @EnvironmentObject private var toast
-    @EnvironmentObject private var router
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var accounts: accounts
+    @EnvironmentObject private var history: history
+    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var router: router
+    @EnvironmentObject private var settings: settings
     @StateObject private var model = ResolveModel()
     @FocusState private var focused: Bool
 
@@ -127,6 +116,18 @@ struct ResolveView: View {
     private func start() {
         focused = false
         model.start(accounts: accounts, history: history, toast: toast)
+    }
+
+    /// 消费深链/剪贴板带过来的待解析文本（iOS 15 没有 onChange(initial:)，由 onAppear 补一次）
+    private func consumePendingInput(_ text: String?) {
+        guard let text else { return }
+        model.input = text
+        router.pendingInput = nil
+        if router.autoStart {
+            router.autoStart = false
+            model.path.removeAll()
+            start()
+        }
     }
 
     // MARK: 头部

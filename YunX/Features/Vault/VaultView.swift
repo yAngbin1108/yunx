@@ -6,11 +6,12 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct VaultView: View {
-    @EnvironmentObject private var settings
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var store = VaultStore.shared
-    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var pickedPhotos: [PickedPhoto] = []
+    @State private var showPhotoPicker = false
     @State private var showImport = false
     @State private var inbox: [URL] = []
     @State private var showFileImporter = false
@@ -221,7 +222,7 @@ struct VaultView: View {
                 .disabled(store.working)
             }
         }
-        .onChange(of: pickerItems) { newValue in
+        .onChange(of: pickedPhotos) { newValue in
             guard !newValue.isEmpty else { return }
             Task { await importPhotos(newValue) }
         }
@@ -436,8 +437,13 @@ struct VaultView: View {
                 }
 
                 Section {
-                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                    Button {
+                        showPhotoPicker = true
+                    } label: {
                         Label("从相册选择照片 / 视频", systemImage: "photo.on.rectangle")
+                    }
+                    .sheet(isPresented: $showPhotoPicker) {
+                        PhotoPicker { pickedPhotos = $0 }
                     }
                     Button {
                         showFileImporter = true
@@ -496,7 +502,7 @@ struct VaultView: View {
             Image(systemName: "key.viewfinder")
                 .font(.system(size: 44))
                 .foregroundStyle(settings.accent.color)
-            Text("保存好恢复码").font(.title3.fontWeight(.bold))
+            Text("保存好恢复码").font(.title3.bold())
             Text(recoveryCode)
                 .font(.title3.monospaced().weight(.semibold))
                 .padding()
@@ -577,11 +583,11 @@ struct VaultView: View {
         }
     }
 
-    private func importPhotos(_ picks: [PhotosPickerItem]) async {
+    private func importPhotos(_ picks: [PickedPhoto]) async {
         for pick in picks {
             do {
-                guard let data = try await pick.loadTransferable(type: Data.self) else { continue }
-                let ext = (pick.supportedContentTypes.first?.preferredFilenameExtension) ?? "jpg"
+                let data = pick.data
+                let ext = pick.ext.isEmpty ? "jpg" : pick.ext
                 let tmp = FileManager.default.temporaryDirectory
                     .appendingPathComponent(UUID().uuidString)
                     .appendingPathExtension(ext)
@@ -592,7 +598,7 @@ struct VaultView: View {
                 fail(error.localizedDescription)
             }
         }
-        pickerItems = []
+        pickedPhotos = []
         refreshInbox()
     }
 
@@ -743,3 +749,64 @@ private struct QuickLookPreview: UIViewControllerRepresentable {
     }
 }
 
+
+
+// MARK: - 相册选择（iOS 15 没有 PhotosPicker，用 PHPickerViewController）
+
+/// 选中的照片/视频（已经读出 Data，导入流程保持不变）
+struct PickedPhoto: Identifiable, Equatable {
+    let id = UUID()
+    let data: Data
+    let ext: String
+}
+
+struct PhotoPicker: UIViewControllerRepresentable {
+    let onPick: ([PickedPhoto]) -> Void
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.filter = .any(of: [.images, .videos])
+        config.selectionLimit = 20
+        config.preferredAssetRepresentationMode = .current
+        let controller = PHPickerViewController(configuration: config)
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        private let parent: PhotoPicker
+        init(_ parent: PhotoPicker) { self.parent = parent }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            guard !results.isEmpty else { return }
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var picked: [PickedPhoto] = []
+            for result in results {
+                let provider = result.itemProvider
+                let typeID: UTType = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+                    ? .movie : .image
+                guard let identifier = provider.registeredTypeIdentifiers.first(where: {
+                    UTType($0)?.conforms(to: typeID) == true
+                }) else { continue }
+                group.enter()
+                provider.loadFileRepresentation(forTypeIdentifier: identifier) { url, _ in
+                    defer { group.leave() }
+                    guard let url, let data = try? Data(contentsOf: url) else { return }
+                    let ext = url.pathExtension.isEmpty
+                        ? (UTType(identifier)?.preferredFilenameExtension ?? (typeID == .movie ? "mov" : "jpg"))
+                        : url.pathExtension
+                    lock.lock(); picked.append(PickedPhoto(data: data, ext: ext)); lock.unlock()
+                }
+            }
+            group.notify(queue: .main) {
+                self.parent.onPick(picked)
+            }
+        }
+    }
+}
