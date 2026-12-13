@@ -242,16 +242,15 @@ struct ResolveView: View {
                 }
 
                 HStack(spacing: 10) {
-                    PasteButton(payloadType: String.self) { strings in
-                        guard let text = strings.first else { return }
-                        Task { @MainActor in
-                            model.input = text
-                            start()
-                        }
+                    // iOS 15 没有 PasteButton：自己读剪贴板（iOS 16+ 才有系统免提示粘贴）
+                    Button {
+                        guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+                        model.input = text
+                        start()
+                    } label: {
+                        Label("粘贴", systemImage: "doc.on.clipboard")
                     }
-                    .buttonBorderShape(.capsule)
-                    .labelStyle(.titleAndIcon)
-                    .tint(settings.accent.color)
+                    .buttonStyle(ChipButtonStyle(tint: settings.accent.color))
                     if !model.input.isEmpty {
                         Button {
                             model.input = ""
