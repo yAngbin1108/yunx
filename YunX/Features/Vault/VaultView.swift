@@ -9,7 +9,7 @@ struct VaultView: View {
     @EnvironmentObject private var settings: SettingsStore
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var store = VaultStore.shared
+    @StateObject private var store = VaultStore.shared
     @State private var pickedPhotos: [PickedPhoto] = []
     @State private var showPhotoPicker = false
     @State private var showImport = false

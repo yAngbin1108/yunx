@@ -2,8 +2,8 @@
 import SwiftUI
 
 struct AccountsView: View {
-    @EnvironmentObject private var accounts: accounts
-    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var accounts: AccountStore
+    @EnvironmentObject private var toast: ToastCenter
 
     @State private var loginTarget: LoginTarget?
     @State private var manualTarget: LoginTarget?
@@ -125,8 +125,8 @@ struct AccountsView: View {
 /// 手动填写 Cookie（Pixiv 只能这样登录；其它平台作为网页登录失败时的备用方案）
 struct ManualCookieView: View {
     let key: AccountKey
-    @EnvironmentObject private var accounts: accounts
-    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var accounts: AccountStore
+    @EnvironmentObject private var toast: ToastCenter
     @Environment(\.dismiss) private var dismiss
     @State private var cookie = ""
     @State private var checking = false
@@ -179,8 +179,8 @@ struct ManualCookieView: View {
 /// 账号密码登录（123 云盘等不走网页登录的平台）
 struct PasswordLoginView: View {
     let key: AccountKey
-    @EnvironmentObject private var accounts: accounts
-    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var accounts: AccountStore
+    @EnvironmentObject private var toast: ToastCenter
     @Environment(\.dismiss) private var dismiss
     @State private var account = ""
     @State private var password = ""

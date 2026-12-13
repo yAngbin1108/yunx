@@ -16,12 +16,12 @@ struct YunXApp: App {
         WindowGroup {
             // 卡密授权门：启动校验 → 未激活显示激活页 → 已激活进主界面
             LicenseRootView()
-                .environment(settings)
-                .environment(accounts)
-                .environment(downloads)
-                .environment(history)
-                .environment(toast)
-                .environment(router)
+                .environmentObject(settings)
+                .environmentObject(accounts)
+                .environmentObject(downloads)
+                .environmentObject(history)
+                .environmentObject(toast)
+                .environmentObject(router)
                 .onOpenURL { router.handle($0) }
                 .onAppear {
                     // 隐私空间收件箱：没有这个目录用户就没法从「文件」拖东西进来
@@ -62,14 +62,13 @@ final class AppRouter: ObservableObject {
 }
 
 struct RootView: View {
-    @EnvironmentObject private var settings: settings
-    @EnvironmentObject private var downloads: downloads
-    @EnvironmentObject private var router: router
+    @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var router: AppRouter
     @Environment(\.scenePhase) private var scenePhase
     @State private var clipboardHint = false
 
     var body: some View {
-        @ObservedObject var router: AppRouter
         TabView(selection: $router.tab) {
             ResolveView()
                 .tabItem { Label("解析", systemImage: "link") }
@@ -127,8 +126,8 @@ struct RootView: View {
 struct ClipboardBanner: View {
     @MainActor static var lastHandledChange = -1
     @Binding var isPresented: Bool
-    @EnvironmentObject private var router: router
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var settings: SettingsStore
 
     var body: some View {
         HStack(spacing: 12) {
@@ -167,7 +166,7 @@ struct ClipboardBanner: View {
 }
 
 struct WelcomeSheet: View {
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var settings: SettingsStore
 
     var body: some View {
         VStack(spacing: 24) {

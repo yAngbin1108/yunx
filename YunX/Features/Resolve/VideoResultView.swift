@@ -5,9 +5,9 @@ import SwiftUI
 struct VideoResultView: View {
     let result: VideoParseResult
 
-    @EnvironmentObject private var downloads: downloads
-    @EnvironmentObject private var toast: toast
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var toast: ToastCenter
+    @EnvironmentObject private var settings: SettingsStore
     @State private var expanded = false
     @State private var playing: VideoMedia?
     @State private var viewerIndex: Int?
@@ -128,7 +128,7 @@ struct VideoResultView: View {
                     .font(.subheadline)
                     .lineLimit(expanded ? nil : 4)
                     .textSelection(.enabled)
-                Button(expanded ? "收起" : "展开") { withAnimation(.snappy) { expanded.toggle() } }
+                Button(expanded ? "收起" : "展开") { withAnimation(.easeInOut) { expanded.toggle() } }
                     .font(.caption.weight(.semibold))
             }
         }

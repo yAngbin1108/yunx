@@ -73,11 +73,11 @@ final class ResolveModel: ObservableObject {
 }
 
 struct ResolveView: View {
-    @EnvironmentObject private var accounts: accounts
-    @EnvironmentObject private var history: history
-    @EnvironmentObject private var toast: toast
-    @EnvironmentObject private var router: router
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var accounts: AccountStore
+    @EnvironmentObject private var history: HistoryStore
+    @EnvironmentObject private var toast: ToastCenter
+    @EnvironmentObject private var router: AppRouter
+    @EnvironmentObject private var settings: SettingsStore
     @StateObject private var model = ResolveModel()
     @FocusState private var focused: Bool
 
@@ -95,12 +95,8 @@ struct ResolveView: View {
             }
             .background(AppBackground())
             .navigationBarHidden(true)
-            .navigationDestination(for: ResolveRoute.self) { route in
-                switch route {
-                case .share(let session): ShareBrowserView(session: session)
-                case .video(let result): VideoResultView(result: result)
-                }
-            }
+            // iOS 15 没有 navigationDestination(for:)，用隐藏的 NavigationLink(isActive:) 驱动
+            .background(hiddenNavigation)
         }
         .onChange(of: router.pendingInput) { text in
             consumePendingInput(text)
@@ -117,6 +113,64 @@ struct ResolveView: View {
         focused = false
         model.start(accounts: accounts, history: history, toast: toast)
     }
+
+
+    /// iOS 15 兼容的导航：跟随 model.path 展开对应页面
+    private var hiddenNavigation: some View {
+        Group {
+            NavigationLink(isActive: isSharing) {
+                shareDestination
+            } label: { EmptyView() }
+            NavigationLink(isActive: isPlaying) {
+                videoDestination
+            } label: { EmptyView() }
+        }
+        .hidden()
+    }
+
+    private var isSharing: Binding<Bool> {
+        Binding(
+            get: {
+                if case .share = model.path.last { return true }
+                return false
+            },
+            set: { if !$0 { popLast() } }
+        )
+    }
+
+    private var isPlaying: Binding<Bool> {
+        Binding(
+            get: {
+                if case .video = model.path.last { return true }
+                return false
+            },
+            set: { if !$0 { popLast() } }
+        )
+    }
+
+    @ViewBuilder
+    private var shareDestination: some View {
+        if case .share(let session) = model.path.last {
+            ShareBrowserView(session: session)
+        } else {
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var videoDestination: some View {
+        if case .video(let result) = model.path.last {
+            VideoResultView(result: result)
+        } else {
+            EmptyView()
+        }
+    }
+
+    private func popLast() {
+        guard !model.path.isEmpty else { return }
+        model.path.removeLast()
+    }
+
 
     /// 消费深链/剪贴板带过来的待解析文本（iOS 15 没有 onChange(initial:)，由 onAppear 补一次）
     private func consumePendingInput(_ text: String?) {
@@ -155,12 +209,11 @@ struct ResolveView: View {
     // MARK: 输入卡片
 
     private var inputCard: some View {
-        @ObservedObject var model: ResolveModel
         return GlassCard(padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 ZStack(alignment: .topLeading) {
-                    TextField("", text: $model.input, axis: .vertical)
-                        .lineLimit(3...6)
+                    TextField("", text: $model.input)
+                        .lineLimit(6)
                         .focused($focused)
                         .font(.body)
                         .submitLabel(.go)

@@ -5,10 +5,10 @@ import SwiftUI
 struct ShareBrowserView: View {
     let session: ShareSession
 
-    @EnvironmentObject private var accounts: accounts
-    @EnvironmentObject private var downloads: downloads
-    @EnvironmentObject private var toast: toast
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var accounts: AccountStore
+    @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var toast: ToastCenter
+    @EnvironmentObject private var settings: SettingsStore
 
     private struct Crumb: Hashable { let id: String; let name: String }
 
@@ -213,7 +213,7 @@ struct ShareBrowserView: View {
         ToolbarItem(placement: .navigationBarTrailing) {
             if !downloadable.isEmpty {
                 Button(selecting ? "完成" : "选择") {
-                    withAnimation(.snappy) {
+                    withAnimation(.easeInOut) {
                         selecting.toggle()
                         selection.removeAll()
                     }

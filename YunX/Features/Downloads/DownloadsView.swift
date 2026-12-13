@@ -3,9 +3,9 @@ import QuickLook
 import SwiftUI
 
 struct DownloadsView: View {
-    @EnvironmentObject private var downloads: downloads
-    @EnvironmentObject private var toast: toast
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var toast: ToastCenter
+    @EnvironmentObject private var settings: SettingsStore
 
     enum Segment: String, CaseIterable { case active = "进行中", completed = "已完成" }
 
@@ -38,7 +38,7 @@ struct DownloadsView: View {
                                 .foregroundStyle(segment == seg ? settings.accent.color : Color.secondary)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    withAnimation(.snappy) { segment = seg }
+                                    withAnimation(.easeInOut) { segment = seg }
                                 }
                         }
                     }
@@ -163,7 +163,7 @@ private struct DownloadRow: View {
     let item: DownloadItem
     let speed: Double
     let action: () -> Void
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var settings: SettingsStore
 
     var body: some View {
         HStack(spacing: 12) {

@@ -9,8 +9,8 @@ struct WebLoginView: View {
     let key: AccountKey
     var onManual: () -> Void
 
-    @EnvironmentObject private var accounts: accounts
-    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var accounts: AccountStore
+    @EnvironmentObject private var toast: ToastCenter
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller = WebLoginController()
 

@@ -6,7 +6,7 @@ import Combine
 
 /// 全局背景：系统分组背景 + 两团随主题色变化的柔光，让玻璃卡片有东西可「透」
 struct AppBackground: View {
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -70,7 +70,7 @@ struct SectionHeader: View {
 // MARK: - 按钮
 
 struct GradientButtonStyle: ButtonStyle {
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -167,7 +167,7 @@ struct Tag: View {
 struct ProgressCapsule: View {
     let value: Double
     var indeterminate = false
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var settings: SettingsStore
     @State private var phase: CGFloat = -1
 
     var body: some View {
@@ -220,7 +220,7 @@ final class ToastCenter: ObservableObject {
 }
 
 struct ToastOverlay: View {
-    @EnvironmentObject private var center: center
+    @EnvironmentObject private var center: ToastCenter
 
     var body: some View {
         VStack {
@@ -325,5 +325,26 @@ struct ShareButton<Label: View>: View {
     init(url: URL, @ViewBuilder label: @escaping () -> Label) {
         self.url = url
         self.label = label
+    }
+}
+
+
+// MARK: - iOS 15 兼容：LabeledContent（iOS 16 才有）
+struct LabeledRow<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 12)
+            content()
+        }
+    }
+}
+
+extension LabeledRow where Content == Text {
+    init(_ title: String, value: String) {
+        self.init(title: title) { Text(value) }
     }
 }

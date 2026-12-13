@@ -3,10 +3,10 @@ import SwiftUI
 import UIKit
 
 struct SettingsView: View {
-    @EnvironmentObject private var settings: settings
-    @EnvironmentObject private var downloads: downloads
-    @EnvironmentObject private var history: history
-    @EnvironmentObject private var toast: toast
+    @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var history: HistoryStore
+    @EnvironmentObject private var toast: ToastCenter
     @State private var remote = RemoteConfigService.shared
     /// 卡密授权信息（到期时间）；心跳续票后由 .licenseInfoUpdated 通知刷新
     @State private var licenseInfo: LicenseInfo? = LicenseGate.shared.info
@@ -19,7 +19,6 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        @ObservedObject var settings: SettingsStore
         NavigationView {
             Form {
                 Section {
@@ -34,7 +33,7 @@ struct SettingsView: View {
                         HStack(spacing: 0) {
                             ForEach(AccentTheme.allCases) { theme in
                                 Button {
-                                    withAnimation(.snappy) { settings.accent = theme }
+                                    withAnimation(.easeInOut) { settings.accent = theme }
                                 } label: {
                                     VStack(spacing: 6) {
                                         Circle()
@@ -70,13 +69,13 @@ struct SettingsView: View {
 
                 Section {
                     Stepper(value: $settings.maxConcurrent, in: 1...6) {
-                        LabeledContent("同时下载", value: "\(settings.maxConcurrent) 个")
+                        LabeledRow("同时下载", value: "\(settings.maxConcurrent) 个")
                     }
                     Stepper(value: $settings.connections, in: 4...64, step: 4) {
-                        LabeledContent("每文件连接数", value: "\(settings.connections) 路")
+                        LabeledRow("每文件连接数", value: "\(settings.connections) 路")
                     }
                     Toggle("完成后自动存入相册", isOn: $settings.autoSaveToPhotos)
-                    LabeledContent("保存位置", value: "文件 › 我的 iPhone › 云析")
+                    LabeledRow("保存位置", value: "文件 › 我的 iPhone › 云析")
                 } header: {
                     Text("下载")
                 } footer: {
@@ -93,19 +92,19 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    NavigationLink {
-                        VaultView()
-                    } label: {
+                    NavigationLink(destination: AnyView(
+                            VaultView()
+                    )) {
                         Label("隐私空间", systemImage: "lock.shield")
                     }
-                    NavigationLink {
-                        DecryptLabView()
-                    } label: {
+                    NavigationLink(destination: AnyView(
+                            DecryptLabView()
+                    )) {
                         Label("解密实验室", systemImage: "lock.open.trianglebadge.exclamationmark")
                     }
-                    NavigationLink {
-                        AppDataView()
-                    } label: {
+                    NavigationLink(destination: AnyView(
+                            AppDataView()
+                    )) {
                         Label("应用数据（实验性）", systemImage: "folder.badge.gearshape")
                     }
                 } header: {
@@ -118,7 +117,7 @@ struct SettingsView: View {
                     if let notice = remote.notice {
                         Text(notice).font(.footnote)
                     }
-                    LabeledContent("接口配置", value: remote.lastRefresh == nil ? "内置" : "已更新")
+                    LabeledRow("接口配置", value: remote.lastRefresh == nil ? "内置" : "已更新")
                     Button {
                         Task { await remote.refresh(force: true) }
                     } label: {
@@ -138,16 +137,16 @@ struct SettingsView: View {
 
                 Section {
                     licenseHeader
-                    LabeledContent("授权设备", value: deviceCode)
+                    LabeledRow("授权设备", value: deviceCode)
                     if let info = licenseInfo {
-                        LabeledContent("到期时间") {
+                        LabeledRow(title: "到期时间") {
                             Text(info.expiryText)
-                                .font(info.isPermanent ? .body : .body.monospacedDigit())
+                                .font(.body)
                                 .foregroundStyle(expiryColor(info))
                                 .multilineTextAlignment(.trailing)
                         }
                     } else {
-                        LabeledContent("到期时间", value: "未获取到")
+                        LabeledRow("到期时间", value: "未获取到")
                     }
                     Button {
                         refreshLicense()
@@ -166,11 +165,11 @@ struct SettingsView: View {
                 }
 
                 Section("关于") {
-                    LabeledContent("版本", value: version)
+                    LabeledRow("版本", value: version)
                     Link(destination: URL(string: "https://github.com/CYQawa/YunX")!) {
-                        LabeledContent("原项目（Android）") { Image(systemName: "arrow.up.right.square") }
+                        LabeledRow(title: "原项目（Android）") { Image(systemName: "arrow.up.right.square") }
                     }
-                    LabeledContent("开源协议", value: "GNU AGPL-3.0")
+                    LabeledRow("开源协议", value: "GNU AGPL-3.0")
                 }
 
                 Section {

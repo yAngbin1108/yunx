@@ -4,7 +4,7 @@ import QuickLook
 import UIKit
 
 struct AppDataView: View {
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var service = AppDataService.shared
     @State private var search = ""
 
@@ -86,10 +86,10 @@ struct AppDataView: View {
                 } else {
                     VStack(spacing: 8) {
                         ForEach(filtered) { app in
-                            NavigationLink {
-                                AppContainerView(app: app)
-                                    .environment(settings)
-                            } label: {
+                            NavigationLink(destination: AnyView(
+                                    AppContainerView(app: app)
+                                        .environmentObject(settings)
+                            )) {
                                 HStack(spacing: 12) {
                                     Image(systemName: "app.dashed")
                                         .font(.title3)
@@ -127,7 +127,7 @@ struct AppDataView: View {
 
 struct AppContainerView: View {
     let app: InstalledApp
-    @EnvironmentObject private var settings: settings
+    @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var service = AppDataService.shared
     @State private var path: String
     @State private var entries: [ContainerEntry] = []
