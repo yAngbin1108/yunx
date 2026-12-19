@@ -71,8 +71,10 @@ struct AccountsView: View {
                 PasswordLoginView(key: target.key)
             }
             .confirmationDialog("退出登录", isPresented: Binding(get: { logoutTarget != nil }, set: { if !$0 { logoutTarget = nil } }), titleVisibility: .visible) {
-                Button("退出", role: .destructive) {
-                    if let key = logoutTarget {
+                // 注意：不能在这里读 @State logoutTarget —— 对话框关闭时 binding 会先把它置 nil，
+                // 导致按钮动作拿到 nil、点了没反应（iOS 15 上必现）。在外面把 key 捕获成常量。
+                if let key = logoutTarget {
+                    Button("退出", role: .destructive) {
                         accounts.remove(key)
                         toast.show("已退出\(key.displayName)", .info)
                     }

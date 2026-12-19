@@ -27,10 +27,10 @@ struct ContainerEntry: Identifiable, Hashable {
 final class AppDataService: ObservableObject {
     static let shared = AppDataService()
 
-    private(set) var apps: [InstalledApp] = []
-    private(set) var loading = false
-    private(set) var errorText: String?
-    private(set) var grantedPaths: Set<String> = []
+    @Published private(set) var apps: [InstalledApp] = []
+    @Published private(set) var loading = false
+    @Published private(set) var errorText: String?
+    @Published private(set) var grantedPaths: Set<String> = []
 
     /// 本机是否具备免内核通道
     var supported: Bool { wq_supported() }

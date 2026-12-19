@@ -15,7 +15,7 @@ struct Account: Codable, Hashable {
 
 @MainActor
 final class AccountStore: ObservableObject {
-    private(set) var accounts: [String: Account] = [:]
+    @Published private(set) var accounts: [String: Account] = [:]
 
      private let service = "com.yunx.ios.accounts"
      private let itemKey = "all"
@@ -28,11 +28,13 @@ final class AccountStore: ObservableObject {
     func save(_ key: AccountKey, nickname: String, cookie: String) {
         accounts[key.storageKey] = Account(nickname: nickname, cookie: cookie, savedAt: Date())
         persist()
+        objectWillChange.send()
     }
 
     func remove(_ key: AccountKey) {
         accounts[key.storageKey] = nil
         persist()
+        objectWillChange.send()
     }
 
     /// 校验 Cookie 是否有效，返回昵称；平台没有校验接口时只校验非空

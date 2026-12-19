@@ -35,12 +35,12 @@ struct VaultItem: Codable, Identifiable, Equatable {
 final class VaultStore: ObservableObject {
     static let shared = VaultStore()
 
-    private(set) var items: [VaultItem] = []
-    private(set) var unlocked = false
-    private(set) var working = false
-    private(set) var progress: Double = 0
-    private(set) var currentTask = ""
-    private(set) var errorText: String?
+    @Published private(set) var items: [VaultItem] = []
+    @Published private(set) var unlocked = false
+    @Published private(set) var working = false
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var currentTask = ""
+    @Published private(set) var errorText: String?
 
     private var key: SymmetricKey?
     private var autoLock: Task<Void, Never>?

@@ -67,8 +67,8 @@ struct DownloadItem: Codable, Identifiable, Hashable {
 /// 下载目录在 Documents/云析 下，开启了 UIFileSharingEnabled，用户可在「文件」App 里直接看到。
 @MainActor
 final class DownloadManager: ObservableObject {
-    private(set) var items: [DownloadItem] = []
-    private(set) var speeds: [UUID: Double] = [:]
+    @Published private(set) var items: [DownloadItem] = []
+    @Published private(set) var speeds: [UUID: Double] = [:]
 
      var maxConcurrent: @MainActor () -> Int = { 3 }
      var autoSaveToPhotos: @MainActor () -> Bool = { false }

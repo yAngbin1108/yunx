@@ -167,12 +167,12 @@ enum HostOverrides {
 final class RemoteConfigService: ObservableObject {
     static let shared = RemoteConfigService()
 
-    private(set) var config: RemoteConfig = .empty
-    private(set) var lastRefresh: Date?
-    private(set) var lastError: String?
-    private(set) var refreshing = false
+    @Published private(set) var config: RemoteConfig = .empty
+    @Published private(set) var lastRefresh: Date?
+    @Published private(set) var lastError: String?
+    @Published private(set) var refreshing = false
     /// 每次成功刷新 +1，UI 可以据此重绘
-    private(set) var revision = 0
+    @Published private(set) var revision = 0
 
     var notice: String? { config.notice?.isEmpty == false ? config.notice : nil }
 
