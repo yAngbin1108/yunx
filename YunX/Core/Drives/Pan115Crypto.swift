@@ -123,7 +123,7 @@ enum Pan115Crypto {
             for i in 0..<size { block[separator + 1 + i] = input[offset + i] }
             let value = BigUInt(bytes: block)
             let enc = BigUInt.modPow(value.limbs, exponent, modulus)
-            out.append(contentsOf: BigUInt(bytesToFixed: enc, count: rsaBlock))
+            out.append(contentsOf: BigUInt.bytesToFixed(enc, count: rsaBlock))
             offset += size
         }
         return out
@@ -135,7 +135,7 @@ enum Pan115Crypto {
         while offset < input.count {
             let size = min(rsaBlock, input.count - offset)
             let block = Array(input[offset..<(offset + size)])
-            let plain = BigUInt(bytesToFixed: BigUInt.modPow(BigUInt(bytes: block).limbs, exponent, modulus), count: rsaBlock)
+            let plain = BigUInt.bytesToFixed(BigUInt.modPow(BigUInt(bytes: block).limbs, exponent, modulus), count: rsaBlock)
             var start = -1
             if plain.count > 2 {
                 for i in 2..<plain.count where plain[i] == 0 {
