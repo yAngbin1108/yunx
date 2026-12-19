@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 一次请求的原始响应（需要读 Location / Set-Cookie / Content-Range 时用）。

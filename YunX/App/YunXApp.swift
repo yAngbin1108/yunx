@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import SwiftUI
 import Combine
 
@@ -184,11 +184,11 @@ struct WelcomeSheet: View {
                 feature("link.badge.plus", "网盘 & 视频解析", "夸克、蓝奏云、抖音、B站、快手、微博、AcFun")
                 feature("bolt.fill", "断点续传", "暂停后继续，B站高清音视频自动合轨")
                 feature("folder.fill", "文件 App 可见", "下载内容在「文件 › 我的 iPhone › 云析」")
-                feature("heart.fill", "永久免费开源", "任何收费版本都是诈骗，请立即退款")
+                feature("lock.shield.fill", "本机解析", "链接与文件只在本机处理，不经过第三方服务器")
             }
             .padding(.horizontal, 8)
             Spacer()
-            Text("本应用仅供学习交流，请遵守各平台用户协议，勿用于侵权用途。源代码遵循 GNU AGPL-3.0 协议。")
+            Text("本应用仅供学习交流，请遵守各平台用户协议，勿用于侵权用途。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

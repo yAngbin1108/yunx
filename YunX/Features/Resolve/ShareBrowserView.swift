@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import SwiftUI
 
 /// 分享内容浏览：目录导航（面包屑）、搜索、多选批量下载、单文件在线播放 / 复制直链。

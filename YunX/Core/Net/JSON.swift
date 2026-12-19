@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 轻量 JSON 访问器，语义对齐安卓版 org.json 的 `optXxx`：缺字段 / JSON null 一律给默认值，不抛错。

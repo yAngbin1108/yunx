@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 115 网盘分享：share/snap 列目录（匿名可读）→ share/downurl 取直链（需要登录 Cookie + 115 客户端 UA）。
@@ -113,6 +113,20 @@ final class Pan115Resolver: ShareResolver {
         guard Self.hasLogin(cookie) else { throw ResolveError("115 网盘需要登录后才能下载，请先在「账号」页登录") }
         let (pwd, userId) = decode(session.token)
         guard !userId.isEmpty else { throw ResolveError("缺少分享者标识，请重新解析分享链接") }
+        // 先走网页端 share/downurl（小文件直接可用）；大文件会被 115 以 50029 拒发直链，
+        // 登录态下改走「转存到临时目录 + 电脑端加密接口取链」，取完链立刻清理临时目录。
+        do {
+            return try await webShareLink(session: session, file: file, pwd: pwd, userId: userId, cookie: cookie)
+        } catch {
+            guard Self.isClientTooOld(error) || Self.isSizeLimit(error) else { throw error }
+            return try await pcChannelLink(session: session, file: file, pwd: pwd, cookie: cookie)
+        }
+    }
+
+    private static func isClientTooOld(_ error: Error) -> Bool { (error as? ResolveError)?.message.contains("errno=50029") == true || (error as? ResolveError)?.message.contains("标识版本过低") == true }
+    private static func isSizeLimit(_ error: Error) -> Bool { (error as? ResolveError)?.message.contains("errno=50028") == true || (error as? ResolveError)?.message.contains("文件过大") == true }
+
+    private func webShareLink(session: ShareSession, file: ShareFile, pwd: String, userId: String, cookie: String) async throws -> DownloadLink {
         await refreshClientVersion()
         var url = "\(api)/share/downurl?dl=1&user_id=\(HTTPClient.queryEncode(userId))&share_code=\(HTTPClient.queryEncode(session.shareId))"
             + "&file_id=\(HTTPClient.queryEncode(file.id))"
@@ -124,15 +138,150 @@ final class Pan115Resolver: ShareResolver {
         let data = json["data"]
         let fileURL = [data["file_url_302"].string, data["file_url"].string, data["url"]["url"].string].first { !$0.isEmpty } ?? ""
         guard !fileURL.isEmpty else { throw ResolveError("115 未返回下载链接") }
-        // CDN Cookie：优先 path 不是 "/" 的那一条
-        let cdn = r.rawCookies.first { !$0.path.isEmpty && $0.path != "/" } ?? r.rawCookies.first
-        let merged = [cookie, cdn.map { "\($0.name)=\($0.value)" } ?? ""].filter { !$0.isEmpty }.joined(separator: "; ")
+        let merged = [cookie, Self.cdnCookie(from: r)].filter { !$0.isEmpty }.joined(separator: "; ")
         return DownloadLink(
             fileName: data["fn"].string.isEmpty ? file.name : data["fn"].string,
             url: fileURL,
             size: Int64(data["fs"].string) ?? file.size,
             headers: ["Cookie": merged, "User-Agent": ua, "Referer": "https://115.com/"]
         )
+    }
+
+    private static func cdnCookie(from r: RawResponse) -> String {
+        let cdn = r.rawCookies.first { !$0.path.isEmpty && $0.path != "/" } ?? r.rawCookies.first
+        return cdn.map { "\($0.name)=\($0.value)" } ?? ""
+    }
+
+    // MARK: 电脑端通道（50029 / 50028 兜底）
+
+    private static let proapiDownURL = "https://proapi.115.com/app/chrome/downurl"
+    private static let tempDirName = "YunX临时转存"
+
+    private func post(_ url: String, fields: [(String, String)], cookie: String, referer: String, ua: String? = nil) async throws -> (JSON, RawResponse) {
+        let r = try await HTTPClient.shared.postForm(url, fields: fields, headers: Self.headers(cookie, referer: referer, ua: ua ?? Self.webUA))
+        guard let json = try? JSON(data: r.data) else { throw ResolveError("115 响应解析失败（HTTP \(r.status)）") }
+        return (json, r)
+    }
+
+    /// 个人盘列目录（按 cid）：返回 (文件列表, 总数)
+    private func listPersonal(cid: String, cookie: String, limit: Int = 115) async throws -> [JSON] {
+        let url = "\(api)/files?aid=1&cid=\(HTTPClient.queryEncode(cid.isEmpty ? "0" : cid))&o=user_ptime&asc=0&offset=0"
+            + "&show_dir=1&limit=\(limit)&snap=0&natsort=1&record_open_time=1&count_folders=1&format=json"
+        let r = try await HTTPClient.shared.send(url, headers: Self.headers(cookie, referer: "https://115.com/"))
+        guard let json = try? JSON(data: r.data) else { throw ResolveError("115 响应解析失败（HTTP \(r.status)）") }
+        try Self.checkState(json, "获取个人盘目录失败")
+        return json["data"].array
+    }
+
+    private func createDir(pid: String, name: String, cookie: String) async throws -> String {
+        let (json, _) = try await post("\(api)/files/add", fields: [("pid", pid.isEmpty ? "0" : pid), ("cname", name)], cookie: cookie, referer: "https://115.com/")
+        try Self.checkState(json, "新建临时目录失败")
+        let cid = json["cid"].string.isEmpty ? json["data"]["cid"].string : json["cid"].string
+        guard !cid.isEmpty else { throw ResolveError("新建临时目录失败（115 未返回目录 id）") }
+        return cid
+    }
+
+    /// 确保「YunX临时转存/tr_时间戳」存在，返回 (临时根目录 cid, 本次子目录 cid)
+    private func ensureTempDir(cookie: String) async throws -> (root: String, sub: String) {
+        let rootFiles = try await listPersonal(cid: "0", cookie: cookie)
+        var rootId = ""
+        for item in rootFiles {
+            let isDir = item["fc"].int == 0 || (item["fid"].string.isEmpty && !item["cid"].string.isEmpty)
+            if isDir && item["n"].string == Self.tempDirName {
+                rootId = item["cid"].string.isEmpty ? item["fid"].string : item["cid"].string
+                break
+            }
+        }
+        if rootId.isEmpty {
+            rootId = try await createDir(pid: "0", name: Self.tempDirName, cookie: cookie)
+        }
+        let sub = try await createDir(pid: rootId, name: "tr_\(Int(Date().timeIntervalSince1970 * 1000))", cookie: cookie)
+        return (rootId, sub)
+    }
+
+    private func deleteFolder(_ id: String, pid: String, cookie: String) async {
+        let fields = [("pid", pid), ("fid[0]", id), ("ignore_warn", "1")]
+        for _ in 0..<2 {
+            guard let (json, _) = try? await post("\(api)/rb/delete", fields: fields, cookie: cookie, referer: "https://115.com/") else { return }
+            let errno = json["errno"].exists ? json["errno"].int : json["errNo"].int
+            if json["state"].bool || errno != 800007 { return }
+        }
+    }
+
+    private func receiveShare(shareCode: String, receiveCode: String, fileId: String, toCid: String, cookie: String) async throws {
+        let fields = [("share_code", shareCode), ("receive_code", receiveCode), ("file_id", fileId), ("cid", toCid)]
+        let (json, _) = try await post("\(api)/share/receive", fields: fields, cookie: cookie, referer: "https://115.com/")
+        try Self.checkState(json, "115 转存失败（网盘空间不足时也会失败）")
+    }
+
+    /// 转存后按文件名在临时目录里找回新文件（拿到 pickcode）
+    private func waitTransferredFile(cid: String, name: String, cookie: String) async -> ShareFile? {
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        func matches(_ n: String) -> Bool {
+            if n == name { return true }
+            if !n.hasPrefix("\(base)(") { return false }
+            return ext.isEmpty ? n.hasSuffix(")") : n.hasSuffix(".\(ext)")
+        }
+        for attempt in 0..<8 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
+            guard let files = try? await listPersonal(cid: cid, cookie: cookie, limit: 50) else { continue }
+            for item in files {
+                let n = item["n"].string
+                guard matches(n) else { continue }
+                let fid = item["fid"].string
+                let pc = item["pc"].string
+                guard !fid.isEmpty, !pc.isEmpty else { continue }
+                return ShareFile(id: fid, name: n, size: Int64(item["s"].string) ?? 0, isDir: false, parentId: cid, token: pc)
+            }
+        }
+        return nil
+    }
+
+    /// 电脑端取链：POST proapi.115.com/app/chrome/downurl?t=<unix秒>，data 参数走 Pan115Crypto
+    private func appDownloadLink(pickCode: String, file: ShareFile, cookie: String) async throws -> DownloadLink {
+        await refreshClientVersion()
+        let key = Pan115Crypto.newKey()
+        let cleanPick = pickCode.replacingOccurrences(of: "\"", with: "")
+        let payload = "{\"pickcode\":\"\(cleanPick)\"}"
+        let data = Pan115Crypto.encode(payload: payload, key: key)
+        let url = "\(Self.proapiDownURL)?t=\(Int(Date().timeIntervalSince1970))"
+        let (json, r) = try await post(url, fields: [("data", data)], cookie: cookie, referer: "https://115.com/", ua: clientUA)
+        try Self.checkState(json, "115 电脑端取链失败")
+        let encrypted = json["data"].string
+        guard !encrypted.isEmpty else { throw ResolveError("115 电脑端未返回直链数据") }
+        let plain = try Pan115Crypto.decode(data: encrypted, key: key)
+        guard let decoded = JSON(text: plain) else { throw ResolveError("115 电脑端响应解析失败") }
+        var info = JSON(nil)
+        for k in decoded.keys {
+            let node = decoded[k]
+            if node["url"].exists && node["url"]["url"].string.isEmpty == false { info = node; break }
+        }
+        let fileURL = info["url"]["url"].string
+        guard !fileURL.isEmpty else { throw ResolveError("115 电脑端未返回有效直链") }
+        let merged = [cookie, Self.cdnCookie(from: r)].filter { !$0.isEmpty }.joined(separator: "; ")
+        let name = file.name.isEmpty ? info["file_name"].string : file.name
+        let size = Int64(info["file_size"].string) ?? file.size
+        return DownloadLink(fileName: name, url: fileURL, size: size,
+                            headers: ["Cookie": merged, "User-Agent": clientUA, "Referer": "https://115.com/"])
+    }
+
+    private func pcChannelLink(session: ShareSession, file: ShareFile, pwd: String, cookie: String) async throws -> DownloadLink {
+        let dirs = try await ensureTempDir(cookie: cookie)
+        do {
+            try await receiveShare(shareCode: session.shareId, receiveCode: pwd, fileId: file.id, toCid: dirs.sub, cookie: cookie)
+            guard let saved = await waitTransferredFile(cid: dirs.sub, name: file.name, cookie: cookie) else {
+                await deleteFolder(dirs.sub, pid: dirs.root, cookie: cookie)
+                throw ResolveError("115 转存后未找到文件（分享可能已失效或转存被拒绝）")
+            }
+            let link = try await appDownloadLink(pickCode: saved.token, file: file, cookie: cookie)
+            // 直链已拿到（带 900 秒 CDN Cookie），立即清理临时目录，避免在用户网盘里残留文件
+            await deleteFolder(dirs.sub, pid: dirs.root, cookie: cookie)
+            return link
+        } catch {
+            await deleteFolder(dirs.sub, pid: dirs.root, cookie: cookie)
+            throw error
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 import Combine
 import Observation
@@ -468,6 +468,23 @@ final class DownloadManager: ObservableObject {
     private func update(_ id: UUID, _ change: (inout DownloadItem) -> Void) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[index])
+    }
+
+    private var refreshTimer: Timer?
+
+    private func startRefreshTimer() {
+        guard refreshTimer == nil else { return }
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard let self else { timer.invalidate(); return }
+                if self.runningCount > 0 {
+                    self.objectWillChange.send()
+                } else {
+                    self.refreshTimer?.invalidate()
+                    self.refreshTimer = nil
+                }
+            }
+        }
     }
 
     func persist() {

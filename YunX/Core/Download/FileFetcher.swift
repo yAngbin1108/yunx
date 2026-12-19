@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 暂停：携带 URLSession 的断点续传数据

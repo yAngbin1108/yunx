@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 正则小工具：安卓版大量用 Kotlin Regex 抠字段，这里给 NSRegularExpression 包一层同样顺手的接口。

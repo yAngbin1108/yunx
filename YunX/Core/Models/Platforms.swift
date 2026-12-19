@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import SwiftUI
 
 /// 网盘平台。[displayName] 是界面上唯一的展示名来源，别在 UI 层再各写一份。

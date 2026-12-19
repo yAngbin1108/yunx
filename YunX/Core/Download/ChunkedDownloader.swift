@@ -46,6 +46,9 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         var active: [Int: Int64] = [:]
         var nextIndex = 0
         var cancelled = false
+        /// 每片已被「慢连接抢占」的次数（换连接重试不计入失败次数）
+        var preemptCounts: [Int: Int] = [:]
+        private var lastEmit: TimeInterval = 0
         init(id: UUID, total: Int64, chunkCount: Int, workDir: URL, progress: @escaping (Int64, Int64) -> Void) {
             self.id = id; self.total = total; self.chunkCount = chunkCount; self.workDir = workDir; self.progress = progress
         }
@@ -55,14 +58,31 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
             let i = nextIndex; nextIndex += 1; return i
         }
         private func report() -> Int64 { completedBytes + active.values.reduce(0, +) }
+        /// 进度回调节流：多连接并发时 didReceive 非常密集，逐包回调会拖慢主线程（下载页也会卡）
+        private func emit(_ t: Int64, force: Bool = false) {
+            let now = Date().timeIntervalSince1970
+            if !force && now - lastEmit < 0.12 { return }
+            lastEmit = now
+            progress(t, total)
+        }
         func setActive(_ taskId: Int, _ bytes: Int64) {
-            lock.lock(); active[taskId] = bytes; let t = report(); lock.unlock(); progress(t, total)
+            lock.lock(); active[taskId] = bytes; let t = report(); lock.unlock(); emit(t)
         }
         func dropActive(_ taskId: Int) {
-            lock.lock(); active[taskId] = nil; let t = report(); lock.unlock(); progress(t, total)
+            lock.lock(); active[taskId] = nil; let t = report(); lock.unlock(); emit(t, force: true)
         }
         func finish(_ expected: Int64) {
-            lock.lock(); completedBytes += expected; let t = report(); lock.unlock(); progress(t, total)
+            lock.lock(); completedBytes += expected; let t = report(); lock.unlock(); emit(t, force: true)
+        }
+        func bumpPreempt(_ index: Int) -> Int {
+            lock.lock(); defer { lock.unlock() }
+            let n = (preemptCounts[index] ?? 0) + 1
+            preemptCounts[index] = n
+            return n
+        }
+        func preemptCount(_ index: Int) -> Int {
+            lock.lock(); defer { lock.unlock() }
+            return preemptCounts[index] ?? 0
         }
         var results: [Int: Error] = [:]
         func setResult(_ i: Int, _ e: Error?) { lock.lock(); results[i] = e ?? NopError(); lock.unlock() }
@@ -73,6 +93,8 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         }
     }
     private struct NopError: Error {}
+    /// 慢连接抢占：断开当前这条慢连接，保留已写字节，立刻换新连接从断点续传（不算失败、不退避）
+    private struct PreemptError: Error {}
 
     final class Handler {
         let ctx: Ctx
@@ -85,9 +107,18 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         var written: Int64 = 0      // 本次写入的增量
         var responseError: Error?
         var task: URLSessionDataTask?
+        // 慢连接看门狗采样
+        var createdAt = Date()
+        var sampleAt = Date()
+        var sampleBytes: Int64 = 0
+        var preemptCount = 0
+        var lastPreemptAt = Date.distantPast
+        var preempted = false
         init(ctx: Ctx, index: Int, partURL: URL, start: Int64, end: Int64, resumeOffset: Int64) {
             self.ctx = ctx; self.index = index; self.partURL = partURL
             self.start = start; self.end = end; self.resumeOffset = resumeOffset
+            self.preemptCount = ctx.preemptCount(index)
+            self.sampleBytes = resumeOffset
         }
         var expected: Int64 { end - start + 1 }
         var totalWritten: Int64 { resumeOffset + written }
@@ -97,6 +128,14 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
     private let lock = NSLock()
     private var handlers: [Int: Handler] = [:]
     private var contexts: [UUID: Ctx] = [:]
+
+    private static func makeDelegateQueue() -> OperationQueue {
+        let q = OperationQueue()
+        q.name = "YunX.ChunkedDownloader"
+        // 默认的串行代理队列在 32 路并发下会把 didReceive 串成单线程写盘 → 成为吞吐瓶颈
+        q.maxConcurrentOperationCount = 8
+        return q
+    }
 
     private override init() {
         super.init()
@@ -109,7 +148,7 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         cfg.timeoutIntervalForResource = 7 * 24 * 3600
         cfg.httpMaximumConnectionsPerHost = 256   // 默认同域仅 6 条并发，必须放开
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        session = URLSession(configuration: cfg, delegate: self, delegateQueue: Self.makeDelegateQueue())
     }
 
     // MARK: 探测 / 下载入口
@@ -151,21 +190,18 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         let (total, rangeable) = try await probe(url: url, headers: headers)
         guard rangeable, total > 0 else { throw ChunkedError.rangeNotSupported }
         let workers = max(1, min(connections, 32))
-        let chunkCount = Self.chunkCount(total: total, connections: workers)
-        let chunkSize = (total + Int64(chunkCount) - 1) / Int64(chunkCount)
+        let ranges = Self.planRanges(total: total, workers: workers)
+        let chunkCount = ranges.count
         let workDir = destination.deletingLastPathComponent()
             .appendingPathComponent("parts-\(itemID.uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
         let ctx = Ctx(id: itemID, total: total, chunkCount: chunkCount, workDir: workDir, progress: progress)
         lock.lock(); contexts[itemID] = ctx; lock.unlock()
 
-        var ranges: [(start: Int64, end: Int64)] = []
         var done: Int64 = 0
         for i in 0..<chunkCount {
-            let start = Int64(i) * chunkSize
-            let end = min(start + chunkSize - 1, total - 1)
-            ranges.append((start, end))
-            let expected = end - start + 1
+            let r = ranges[i]
+            let expected = r.end - r.start + 1
             let part = workDir.appendingPathComponent("part_\(i).bin")
             if let sz = (try? FileManager.default.attributesOfItem(atPath: part.path)[.size]) as? Int64, sz >= expected {
                 done += expected
@@ -174,12 +210,17 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         ctx.completedBytes = done
         ctx.progress(done, total)
 
+        // 慢连接看门狗：CDN 按连接限速且个别连接落在慢节点，慢分片不换连接就会在收尾时把总速拖到 KB 级
+        let watch = Task { [weak self] in await self?.watchSlowChunks(ctx) }
+        defer { watch.cancel() }
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 let pool = min(workers, chunkCount)
-                for _ in 0..<pool {
+                for lane in 0..<pool {
                     group.addTask { [weak self] in
                         guard let self else { return }
+                        // 错峰建连：一次性 32 条请求同时打过去容易触发 CDN 限流（返回 200 整文件）
+                        if lane > 0 { try? await Task.sleep(nanoseconds: UInt64(min(lane, 8)) * 25_000_000) }
                         while true {
                             let idx = ctx.claim()
                             if idx < 0 { break }
@@ -194,13 +235,57 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
             }
             try Self.concat(chunkCount: chunkCount, workDir: workDir, destination: destination)
         } catch {
+            watch.cancel()
             lock.lock(); contexts[itemID] = nil; lock.unlock()
             endBackgroundTask()
             throw error
         }
+        watch.cancel()
         try? FileManager.default.removeItem(at: workDir)
         lock.lock(); contexts[itemID] = nil; lock.unlock()
         endBackgroundTask()
+    }
+
+    /// 慢连接看门狗（每 5 秒采样一次）：
+    /// - 分片跑了 ≥15 秒（收尾阶段 ≥3 秒）且瞬时速度 < 12KB/s（收尾 < 24KB/s）、剩余 > 128KB → 掐断这条连接换新连接续传；
+    /// - 每片最多换 3 次、两次之间冷却 10 秒、每轮最多掐 2 路，避免全局限速时变成重连风暴。
+    private func watchSlowChunks(_ ctx: Ctx) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if Task.isCancelled { break }
+            lock.lock()
+            let alive = contexts[ctx.id] != nil && !ctx.cancelled
+            let list = handlers.values.filter { $0.ctx === ctx }
+            lock.unlock()
+            if !alive { break }
+            let now = Date()
+            let inflight = list.count
+            let endgame = inflight <= 3
+            let minAge: TimeInterval = endgame ? 3 : 15
+            let minBps: Double = endgame ? 24 * 1024 : 12 * 1024
+            var preemptedThisTick = 0
+            for h in list.sorted(by: { $0.index < $1.index }) {
+                guard let task = h.task, !h.preempted else { continue }
+                let total = h.totalWritten
+                let dt = now.timeIntervalSince(h.sampleAt)
+                let bps = dt > 0 ? Double(total - h.sampleBytes) / dt : 0
+                h.sampleAt = now
+                h.sampleBytes = total
+                let age = now.timeIntervalSince(h.createdAt)
+                let remaining = h.expected - total
+                guard remaining > 128 * 1024,
+                      age >= minAge,
+                      bps < minBps,
+                      h.preemptCount < 3,
+                      now.timeIntervalSince(h.lastPreemptAt) >= 10,
+                      preemptedThisTick < 2 else { continue }
+                h.preempted = true
+                h.preemptCount = ctx.bumpPreempt(h.index)
+                h.lastPreemptAt = now
+                preemptedThisTick += 1
+                task.cancel()
+            }
+        }
     }
 
     private func fetchChunk(index: Int, url: String, headers: [String: String], start: Int64, end: Int64,
@@ -214,6 +299,7 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         var attempt = 0
         while true {
             if Task.isCancelled { throw CancellationError() }
+            ctx.setResult(index, nil)   // 清掉上一轮（抢占/重试）留下的结果，避免读到过期错误
             do {
                 try await runChunk(index: index, url: url, headers: headers, start: start, end: end, partURL: partURL, ctx: ctx)
                 if let e = ctx.result(index) {
@@ -232,6 +318,9 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
                 throw ChunkedError.incomplete   // 拿到一部分：保留，下一轮从断点续
             } catch is CancellationError {
                 throw CancellationError()
+            } catch is PreemptError {
+                // 慢连接换连接：零退避、不计失败次数，立刻从已写字节续传
+                continue
             } catch {
                 if (error as? ChunkedError)?.isFatal == true { throw error }
                 attempt += 1
@@ -315,16 +404,40 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
 
     // MARK: 分片规划 / 拼接
 
-    static func chunkCount(total: Int64, connections: Int) -> Int {
+    /// 分片规划（主池 + 尾部收缩）：
+    /// - 常规块 256KB~4MB（≈ 每个 worker 8 块，快连接不会一上来被切成碎片）；
+    /// - 尾巴（剩余 ≤ workers 块）按 remaining/workers 收窄，最低 64KB，让所有连接一起冲线，
+    ///   消除「其他分片下完了、只剩一两个线程慢慢爬」的拖尾塌缩；
+    /// - 分片总数封顶约 2048，避免超大文件产生海量小文件。
+    static func planRanges(total: Int64, workers: Int) -> [(start: Int64, end: Int64)] {
         let minChunk: Int64 = 256 * 1024
-        let bySize: Int
-        if total < 5 * 1024 * 1024 { bySize = 1 }
-        else if total < 50 * 1024 * 1024 { bySize = 8 }
-        else if total < 500 * 1024 * 1024 { bySize = 32 }
-        else { bySize = 64 }
-        let want = max(bySize, connections * 8)
-        let cap = max(1, Int(total / minChunk))
-        return min(min(want, cap), 512)
+        let maxChunk: Int64 = 4 * 1024 * 1024
+        let minTail: Int64 = 64 * 1024
+        let w = Int64(max(1, workers))
+        var base: Int64
+        if total <= 5 * 1024 * 1024 {
+            base = total
+        } else {
+            base = min(max(total / (w * 8), minChunk), maxChunk)
+        }
+        if base < 1 { base = 1 }
+        let sizeCap = max(1, (total + 2047) / 2048)   // 分片数 ≤ ~2048
+        if base < sizeCap { base = sizeCap }
+        var ranges: [(start: Int64, end: Int64)] = []
+        var pos: Int64 = 0
+        while pos < total {
+            let remaining = total - pos
+            let size: Int64
+            if remaining <= w * base {
+                size = max(minTail, min(base, remaining / w))
+            } else {
+                size = base
+            }
+            let end = min(pos + size - 1, total - 1)
+            ranges.append((pos, end))
+            pos = end + 1
+        }
+        return ranges
     }
 
     static func concat(chunkCount: Int, workDir: URL, destination: URL) throws {
@@ -394,7 +507,10 @@ extension ChunkedDownloader {
         try? h.fileHandle?.close()
         h.ctx.dropActive(task.taskIdentifier)
         var err = error
-        if let e = error as? URLError, e.code == .cancelled { err = CancellationError() }
+        if h.preempted {
+            // 看门狗主动掐断的慢连接：按「换连接」处理，不是取消/失败
+            err = PreemptError()
+        } else if let e = error as? URLError, e.code == .cancelled { err = CancellationError() }
         if err == nil, let re = h.responseError { err = re }
         h.ctx.setResult(h.index, err)
     }

@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import SwiftUI
 
 /// 视频 / 图集解析结果：封面大图、作者信息、正文，视频卡片可在线播放，图集三列网格可放大查看。

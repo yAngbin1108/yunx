@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import SwiftUI
 import UIKit
 
@@ -15,7 +15,7 @@ struct SettingsView: View {
 
     private var version: String {
         let info = Bundle.main.infoDictionary
-        return "\(info?["CFBundleShortVersionString"] as? String ?? "1.0") (\(info?["CFBundleVersion"] as? String ?? "1"))"
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "2.0") (\(info?["CFBundleVersion"] as? String ?? "1"))"
     }
 
     var body: some View {
@@ -169,11 +169,10 @@ struct SettingsView: View {
                     Link(destination: URL(string: "https://github.com/CYQawa/YunX")!) {
                         LabeledRow(title: "原项目（Android）") { Image(systemName: "arrow.up.right.square") }
                     }
-                    LabeledRow("开源协议", value: "GNU AGPL-3.0")
                 }
 
                 Section {
-                    Text("云析永远免费开源。原作者不更新，后续开发者为 Taylor eDward，收费属于后续开发者行为，一次性买断，无二次收费。本应用仅供学习交流，所解析内容的版权归原作者，二次开发者及平台所有，请遵守各平台用户协议。")
+                    Text("云析由 Taylor eDward 维护，一次性买断，无二次收费。本应用仅供学习交流，所解析内容的版权归原作者，二次开发者及平台所有，请遵守各平台用户协议。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

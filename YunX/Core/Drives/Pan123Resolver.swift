@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 123 云盘：分享列表匿名可读；取直链需要登录（账号密码换 JWT）+ auth-key/auth-value 签名。

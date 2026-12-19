@@ -18,7 +18,7 @@ on:
       version:
         description: "版本号（如 1.0.1）"
         required: false
-        default: "1.0.0"
+        default: "2.0"
       build_number:
         description: "构建号（留空自动用 run_number）"
         required: false

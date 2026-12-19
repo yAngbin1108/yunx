@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 哔哩哔哩：已登录优先取 DASH 高清（音视频分轨，下载后由 DashMuxer 用 AVFoundation 合轨），

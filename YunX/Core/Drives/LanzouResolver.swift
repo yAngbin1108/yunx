@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 蓝奏云分享解析（匿名，无需登录）：
@@ -420,13 +420,18 @@ final class LanzouResolver: ShareResolver {
     }
 
     /// 下载接口地址：脚本里显式给出的 → domain1/domain2 → 页面里的绝对地址 → 最后才回退同源
+    /// 旧模板是 `ajaxm.php` / `ajaxfile.php`，2026 新版模板改为 `ajaxfiles.php`（页面里 `url : '/ajaxfiles.php?file=N'`）
     private static func resolveAjaxURL(_ html: String, origin: String, fileId: String, withPwd: Bool) -> String {
-        if let fromScript = RX.first(#"['"]?url['"]?\s*:\s*['"]((?:\./)?[^'"]*ajax(?:m|file)\.php\?file=\d+[^'"]*)['"]"#, in: html, options: []) {
+        if let fromScript = RX.first(#"['"]?url['"]?\s*:\s*['"]((?:\./)?[^'"]*ajax[a-zA-Z]*\.php\?file=\d+[^'"]*)['"]"#, in: html, options: []) {
             return absolutize(origin, fromScript)
         }
         if let d1 = jsVar(html, "domain1"), d1.contains("/ajax") { return d1 }
         if let d2 = jsVar(html, "domain2"), d2.contains("/ajax") { return d2 }
-        if let absolute = RX.first(#"https?://[^'"\s]+/(?:ajaxm|ajaxfile)\.php\?file=\d+"#, in: html, group: 0, options: []) { return absolute }
+        if let absolute = RX.first(#"https?://[^'"\s]+/ajax[a-zA-Z]*\.php\?file=\d+"#, in: html, group: 0, options: []) { return absolute }
+        // 页面脚本里出现但没被上面正则抓到的（如带额外 query 参数）按同源绝对地址兜底
+        if let path = RX.first(#"/ajax[a-zA-Z]*\.php\?file=\d+[^'"\s]*"#, in: html, group: 0, options: []) {
+            return absolutize(origin, path)
+        }
         return withPwd ? "\(origin)/ajaxfile.php?file=\(fileId)" : "\(origin)/ajaxm.php?file=\(fileId)"
     }
 

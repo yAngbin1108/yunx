@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// UC 网盘分享解析：与夸克同一套接口结构，域名 / 参数 / UA 不同。

@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 从整段分享文案中提取 share_id 与提取码（规则逐条对齐安卓版 ShareLinkParser）。

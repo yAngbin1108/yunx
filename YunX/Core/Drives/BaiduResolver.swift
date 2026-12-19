@@ -1,4 +1,4 @@
-// YunX iOS —— 移植自 CYQawa/YunX（Android），GNU AGPL-3.0-or-later
+// YunX iOS
 import Foundation
 
 /// 百度网盘分享：verify（randsk）→ xpan share list → 转存到临时目录 → locatedownload 取 appall CDN 直链 → 删除转存。
