@@ -63,7 +63,7 @@ final class AppRouter: ObservableObject {
 
 struct RootView: View {
     @EnvironmentObject private var settings: SettingsStore
-    @EnvironmentObject private var downloads: DownloadManager
+    @StateObject private var badge = DownloadBadge.shared
     @EnvironmentObject private var router: AppRouter
     @Environment(\.scenePhase) private var scenePhase
     @State private var clipboardHint = false
@@ -78,7 +78,7 @@ struct RootView: View {
                 .tag(AppTab.accounts)
             DownloadsView()
                 .tabItem { Label("下载", systemImage: "arrow.down.circle") }
-                .badge(downloads.runningCount)
+                .badge(badge.running)
                 .tag(AppTab.downloads)
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
@@ -101,7 +101,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .active: detectClipboard()
-            case .background: downloads.persist()
+            case .background: break   // 落盘由 DownloadManager 自己监听退后台通知
             default: break
             }
         }

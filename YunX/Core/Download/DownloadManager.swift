@@ -67,8 +67,11 @@ struct DownloadItem: Codable, Identifiable, Hashable {
 /// 下载目录在 Documents/云析 下，开启了 UIFileSharingEnabled，用户可在「文件」App 里直接看到。
 @MainActor
 final class DownloadManager: ObservableObject {
-    @Published private(set) var items: [DownloadItem] = []
-    @Published private(set) var speeds: [UUID: Double] = [:]
+    private(set) var items: [DownloadItem] = []
+    private(set) var speeds: [UUID: Double] = [:]
+    /// UI 刷新节流阀：只有这个值变化才会让观察者重绘。
+    /// 进度回调每 0.1 秒就来一次，直接 @Published items 会让整个 TabView 跟着重绘 → 老机型明显发卡。
+    @Published private(set) var revision = 0
 
      var maxConcurrent: @MainActor () -> Int = { 3 }
      var autoSaveToPhotos: @MainActor () -> Bool = { false }
@@ -94,6 +97,10 @@ final class DownloadManager: ObservableObject {
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: Self.downloadDirectory, withIntermediateDirectories: true)
         stateFile = support.appendingPathComponent("downloads.json")
+        // 退后台自动落盘（以前由 RootView 的 scenePhase 调，现在解耦，避免根视图订阅下载状态）
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.persist() }
+        }
         if let data = try? Data(contentsOf: stateFile), let decoded = try? JSONDecoder().decode([DownloadItem].self, from: data) {
             // 上次被杀进程时仍在下载的任务，恢复为暂停
             items = decoded.map { item in
@@ -164,6 +171,8 @@ final class DownloadManager: ObservableObject {
     private func add(_ item: DownloadItem) -> DownloadItem {
         items.insert(item, at: 0)
         persist()
+        syncBadge()
+        revision &+= 1
         schedule()
         return item
     }
@@ -210,6 +219,8 @@ final class DownloadManager: ObservableObject {
         items.removeAll { $0.id == id }
         speeds[id] = nil
         persist()
+        syncBadge()
+        revision &+= 1
         schedule()
     }
 
@@ -468,17 +479,24 @@ final class DownloadManager: ObservableObject {
     private func update(_ id: UUID, _ change: (inout DownloadItem) -> Void) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[index])
+        syncBadge()
+        revision &+= 1
+    }
+
+    private func syncBadge() {
+        let count = items.filter { $0.state == .running }.count
+        if DownloadBadge.shared.running != count { DownloadBadge.shared.running = count }
     }
 
     private var refreshTimer: Timer?
 
     private func startRefreshTimer() {
         guard refreshTimer == nil else { return }
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] timer in
             Task { @MainActor in
                 guard let self else { timer.invalidate(); return }
                 if self.runningCount > 0 {
-                    self.objectWillChange.send()
+                    self.revision &+= 1
                 } else {
                     self.refreshTimer?.invalidate()
                     self.refreshTimer = nil
@@ -491,4 +509,12 @@ final class DownloadManager: ObservableObject {
         guard let data = try? JSONEncoder().encode(items) else { return }
         try? data.write(to: stateFile, options: .atomic)
     }
+}
+
+
+/// 只承载「几个任务在跑」的轻量观察对象：根视图（TabView 角标）只订阅它，
+/// 不去订阅下载列表，避免进度刷新把整个界面重绘。
+final class DownloadBadge: ObservableObject {
+    static let shared = DownloadBadge()
+    @Published var running: Int = 0
 }

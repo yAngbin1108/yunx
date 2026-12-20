@@ -134,8 +134,7 @@ public final class LicenseGate {
            let exp = Store.getDouble("lic.ticket_exp"), exp > Date().timeIntervalSince1970,
            let key = try? unwrapCoreKey(code: code) {
             coreKeyCache = key
-            let remain = Int(exp - Date().timeIntervalSince1970)
-            info = LicenseInfo(code: code, expiresAt: Int(exp), remainSeconds: remain, coreKey: key)
+            info = LicenseInfo(code: code, expiresAt: cardExpiresAt, remainSeconds: cardRemainSeconds(), coreKey: key)
             isActivated = true
             startHeartbeat()
             // 后台静默续票（失败不影响使用）
@@ -160,9 +159,13 @@ public final class LicenseGate {
             // 网络问题：票虽过期，但还有最后一份授权缓存 → 给宽限（绝不闪退）
             if let key = try? unwrapCoreKey(code: code) {
                 coreKeyCache = key
-                let grace = LicenseConfig.offlineGrace
-                info = LicenseInfo(code: code, expiresAt: 0,
-                                   remainSeconds: Int(grace), coreKey: key)
+                let grace = Int(LicenseConfig.offlineGrace)
+                let perm = Store.get("lic.card_perm") == "1"
+                let exp = cardExpiresAt
+                // 没有「永久」依据时绝不能给 expiresAt=0 —— 否则限时卡会被显示成永久卡
+                let shownExp = perm ? 0 : (exp > 0 ? exp : Int(Date().timeIntervalSince1970) + grace)
+                info = LicenseInfo(code: code, expiresAt: shownExp,
+                                   remainSeconds: perm ? -1 : max(0, shownExp - Int(Date().timeIntervalSince1970)), coreKey: key)
                 isActivated = true
                 startHeartbeat()
                 return true
@@ -171,6 +174,31 @@ public final class LicenseGate {
             return false
         } catch {
             return false
+        }
+    }
+
+    /// 最近一次联网拿到的「卡密真实到期时间」——离线/仅凭票启动时用它，而不是票的短期到期时间。
+    /// （以前用票到期或 expiresAt=0 兜底，导致限时卡在设置页显示成「永久卡」。）
+    private var cardExpiresAt: Int {
+        if Store.get("lic.card_perm") == "1" { return 0 }
+        return Int(Store.getDouble("lic.card_exp") ?? 0)
+    }
+
+    /// 剩余秒数：永久 = -1；已知到期 = 到期时间-now；未知（离线且没存过）= 离线宽限
+    private func cardRemainSeconds(fallback: Int? = nil) -> Int {
+        if Store.get("lic.card_perm") == "1" { return -1 }
+        let exp = Store.getDouble("lic.card_exp") ?? 0
+        if exp > 0 { return max(0, Int(exp - Date().timeIntervalSince1970)) }
+        return fallback ?? Int(LicenseConfig.offlineGrace)
+    }
+
+    private func storeCardExpiry(_ r: VerifyResponse) {
+        if r.remain < 0 {
+            Store.set("lic.card_perm", "1")
+            Store.setDouble("lic.card_exp", 0)
+        } else {
+            Store.set("lic.card_perm", "0")
+            Store.setDouble("lic.card_exp", Double(r.expiresAt))
         }
     }
 
@@ -187,6 +215,8 @@ public final class LicenseGate {
         Store.remove("lic.pk")
         Store.remove("lic.ticket")
         Store.remove("lic.ticket_exp")
+        Store.remove("lic.card_exp")
+        Store.remove("lic.card_perm")
         unwrapPayloadCache.removeAll()
         coreKeyCache = nil
         info = nil
@@ -224,6 +254,7 @@ public final class LicenseGate {
         if let pk = r.payload_key { Store.set("lic.pk", pk); unwrapPayloadCache[code] = pk }
         let ck = r.payload_key.flatMap { try? unwrapCoreKey(code: code, payloadB64: $0) }
         coreKeyCache = ck
+        storeCardExpiry(r)
         info = LicenseInfo(code: code, expiresAt: r.expiresAt, remainSeconds: r.remain,
                            coreKey: ck ?? SymmetricKey(size: .bits256))
         isActivated = true
@@ -261,6 +292,7 @@ public final class LicenseGate {
                 Store.setDouble(LicenseConfig.kLastOK, Date().timeIntervalSince1970)
                 if let k = try? unwrapCoreKey(code: code) { coreKeyCache = k }
                 heartbeatFailures = 0
+                storeCardExpiry(r)
                 // 续期/改时长后服务端会回新值 → 同步到内存，设置页无需重启即可看到新到期时间
                 if let key = coreKeyCache, let old = info,
                    r.expiresAt != old.expiresAt || r.remain != old.remainSeconds {
