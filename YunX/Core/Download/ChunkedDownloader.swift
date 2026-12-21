@@ -176,7 +176,7 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         old = session
         session = makeSession()
         sessionLock.unlock()
-        old?.invalidateAndCancel()
+        old.invalidateAndCancel()
     }
 
     // MARK: 探测 / 下载入口
