@@ -1,0 +1,21 @@
+{
+  "updatedAt": "2026-12-21T09:53:26+00:00",
+  "builds": [
+    {
+      "id": "swiftui",
+      "title": "云析 · 原生版",
+      "subtitle": "SwiftUI 原生实现，体积小、启动快、系统集成度高（推荐）",
+      "name": "云析",
+      "bundle": "com.yunx.ios",
+      "version": "2.0",
+      "build": "50",
+      "minimumOS": "15.0",
+      "size": 4492222,
+      "sha256": "48f98ceebee1bd38ebc2f79f80930036ad9bd67e05a0ea4423f31e9b9e15c51e",
+      "commit": "cca102afc0c8e0c0b65083b57014f4048c7bc267",
+      "path": "ipa/48f98ceebee1bd38/YunX.ipa",
+      "url": "__BASE__/ipa/48f98ceebee1bd38/YunX.ipa",
+      "builtAt": "2026-12-21T09:53:26+00:00"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "name": "云析 YunX",
+  "identifier": "com.yunx.source",
+  "sourceURL": "__BASE__/source.json",
+  "sourceicon": "__BASE__/icon.png",
+  "iconURL": "__BASE__/icon.png",
+  "website": "__BASE__/",
+  "message": "云析永远免费开源，任何收费版本都是诈骗。",
+  "apps": [
+    {
+      "name": "云析 · 原生版",
+      "bundleIdentifier": "com.yunx.ios",
+      "developerName": "YunX",
+      "subtitle": "SwiftUI 原生实现，体积小、启动快、系统集成度高（推荐）",
+      "version": "2.0",
+      "versionDate": "2026-12-21",
+      "versionDescription": "构建 50 · 提交 cca102a",
+      "localizedDescription": "SwiftUI 原生实现，体积小、启动快、系统集成度高（推荐）。粘贴网盘 / 视频分享链接，直接高速下载。",
+      "downloadURL": "__BASE__/ipa/48f98ceebee1bd38/YunX.ipa",
+      "down": "__BASE__/ipa/48f98ceebee1bd38/YunX.ipa",
+      "iconURL": "__BASE__/icon.png",
+      "icon": "__BASE__/icon.png",
+      "tintColor": "4C8BF5",
+      "size": 4492222,
+      "type": 1,
+      "lock": "0"
+    }
+  ],
+  "news": []
+}
