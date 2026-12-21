@@ -87,11 +87,11 @@ final class HTTPClient {
         body: Data? = nil,
         followRedirects: Bool = true,
         timeout: TimeInterval = 20,
-        _skipHostOverride: Bool = false
+        skipHostOverride: Bool = false
     ) async throws -> RawResponse {
         guard let raw = URL(string: urlString) else { throw HTTPError.invalidURL(urlString) }
         // 云下发：把已知域名改写到下发指定的出口（只换 scheme/host/port，路径不变）
-        let url = _skipHostOverride ? raw : HostOverrides.rewrite(raw)
+        let url = skipHostOverride ? raw : HostOverrides.rewrite(raw)
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         request.httpBody = body
@@ -125,9 +125,9 @@ final class HTTPClient {
         guard let response else {
             let err = lastError ?? URLError(.unknown)
             // 云下发改写的出口握手失败时，退回直连原始域名再试一次
-            if isTLSFailure(err), !_skipHostOverride, url != raw {
+            if isTLSFailure(err), !skipHostOverride, url != raw {
                 return try await send(urlString, method: method, headers: headers, body: body,
-                                      followRedirects: followRedirects, timeout: timeout, true)
+                                      followRedirects: followRedirects, timeout: timeout, skipHostOverride: true)
             }
             let ssl = isTLSFailure(err)
             let hint = ssl ? "（SSL 握手失败：请检查网络/代理，切换 Wi-Fi 或流量后重试）" : ""
