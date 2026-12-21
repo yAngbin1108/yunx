@@ -48,6 +48,10 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         var cancelled = false
         /// 每片已被「慢连接抢占」的次数（换连接重试不计入失败次数）
         var preemptCounts: [Int: Int] = [:]
+        /// 实测总速度峰值 / 上次整池重连时刻 / 整池重连次数（看门狗用）
+        var peakBps: Double = 0
+        var lastRotateAt = Date.distantPast
+        var rotations = 0
         private var lastEmit: TimeInterval = 0
         init(id: UUID, total: Int64, chunkCount: Int, workDir: URL, progress: @escaping (Int64, Int64) -> Void) {
             self.id = id; self.total = total; self.chunkCount = chunkCount; self.workDir = workDir; self.progress = progress
@@ -125,6 +129,8 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
     }
 
     private var session: URLSession!
+    private var delegateQueue: OperationQueue!
+    private let sessionLock = NSLock()
     private let lock = NSLock()
     private var handlers: [Int: Handler] = [:]
     private var contexts: [UUID: Ctx] = [:]
@@ -139,8 +145,13 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
 
     private override init() {
         super.init()
-        // default 会话：background 会话会无视 httpMaximumConnectionsPerHost，同域只开少数连接 → 掉速。
-        // 后台继续下载用 beginBackgroundTask 申请时间（见下）。
+        delegateQueue = Self.makeDelegateQueue()
+        session = makeSession()
+    }
+
+    /// default 会话：background 会话会无视 httpMaximumConnectionsPerHost，同域只开少数连接 → 掉速。
+    /// 后台继续下载用 beginBackgroundTask 申请时间（见下）。
+    private func makeSession() -> URLSession {
         let cfg = URLSessionConfiguration.default
         cfg.httpShouldSetCookies = false
         cfg.httpCookieAcceptPolicy = .never
@@ -148,7 +159,24 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         cfg.timeoutIntervalForResource = 7 * 24 * 3600
         cfg.httpMaximumConnectionsPerHost = 256   // 默认同域仅 6 条并发，必须放开
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: cfg, delegate: self, delegateQueue: Self.makeDelegateQueue())
+        return URLSession(configuration: cfg, delegate: self, delegateQueue: delegateQueue)
+    }
+
+    private func currentSession() -> URLSession {
+        sessionLock.lock(); defer { sessionLock.unlock() }
+        return session
+    }
+
+    /// 整池换连接：销毁旧 URLSession 并新建一个。
+    /// 只 cancel 单个 task 时，HTTP/2 连接仍被复用（还是那条被限速的 TCP 连接）；
+    /// 换整个会话才能拿到新的连接重新吃 CDN 的突发带宽。
+    private func rotateSession() {
+        let old: URLSession
+        sessionLock.lock()
+        old = session
+        session = makeSession()
+        sessionLock.unlock()
+        old?.invalidateAndCancel()
     }
 
     // MARK: 探测 / 下载入口
@@ -246,9 +274,12 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
         endBackgroundTask()
     }
 
-    /// 慢连接看门狗（每 5 秒采样一次）：
-    /// - 分片跑了 ≥15 秒（收尾阶段 ≥3 秒）且瞬时速度 < 12KB/s（收尾 < 24KB/s）、剩余 > 128KB → 掐断这条连接换新连接续传；
-    /// - 每片最多换 3 次、两次之间冷却 10 秒、每轮最多掐 2 路，避免全局限速时变成重连风暴。
+    /// 慢连接看门狗（每 5 秒采样一次），对齐安卓版的抢占逻辑：
+    /// 1. 逐路算瞬时速度；阈值 = max(12KB/s, 本任务单连接平均速度的一半)，把「远低于同伴」的那几路换连接续传；
+    ///    收尾（在飞 ≤3 路）时放宽运行时长/剩余量门槛，每片最多换 3 次、冷却 10 秒、每轮最多 2 路；
+    /// 2. 整池掉速：CDN 往往给新连接一段突发额度，随后按连接限速（表现就是开头几十 MB/s、之后掉到几百 KB/s）。
+    ///    当总速度跌到实测峰值 25% 以下并持续，主动把全部在飞连接重置一遍（保留已下字节），
+    ///    相当于给所有分片「换一批新连接」重新吃突发；重连后以当前速度为新基线，避免无意义反复重连。
     private func watchSlowChunks(_ ctx: Ctx) async {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 5_000_000_000)
@@ -262,23 +293,51 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
             let inflight = list.count
             let endgame = inflight <= 3
             let minAge: TimeInterval = endgame ? 3 : 15
-            let minBps: Double = endgame ? 24 * 1024 : 12 * 1024
-            var preemptedThisTick = 0
-            for h in list.sorted(by: { $0.index < $1.index }) {
-                guard let task = h.task, !h.preempted else { continue }
+
+            // ① 先采样每一路的瞬时速度
+            var samples: [(h: Handler, bps: Double, age: TimeInterval, remaining: Int64)] = []
+            var aggregate = 0.0
+            for h in list {
+                guard h.task != nil, !h.preempted else { continue }
                 let total = h.totalWritten
                 let dt = now.timeIntervalSince(h.sampleAt)
-                let bps = dt > 0 ? Double(total - h.sampleBytes) / dt : 0
+                let bps = dt > 0.05 ? max(0, Double(total - h.sampleBytes) / dt) : 0
                 h.sampleAt = now
                 h.sampleBytes = total
-                let age = now.timeIntervalSince(h.createdAt)
-                let remaining = h.expected - total
-                guard remaining > 128 * 1024,
-                      age >= minAge,
-                      bps < minBps,
+                aggregate += bps
+                samples.append((h, bps, now.timeIntervalSince(h.createdAt), h.expected - total))
+            }
+            guard !samples.isEmpty else { continue }
+
+            // ② 整池掉速 → 全部换连接（每 12 秒最多一次，整个任务最多 15 次）
+            if ctx.peakBps > 0, inflight >= 4, aggregate < ctx.peakBps * 0.25,
+               now.timeIntervalSince(ctx.lastRotateAt) >= 12, ctx.rotations < 15 {
+                ctx.rotations += 1
+                ctx.lastRotateAt = now
+                for item in samples { item.h.preempted = true }
+                rotateSession()   // 旧会话直接失效，其上的任务全部取消 → 从已下字节用新连接续传
+                // 以重连后的速度重新立基线：如果换了连接还是这么快，就不再反复折腾
+                ctx.peakBps = max(aggregate, 512 * 1024)
+                continue
+            }
+            if aggregate > ctx.peakBps { ctx.peakBps = aggregate }
+
+            // ③ 挑出远低于同伴的连接换掉
+            let avgPerConn = aggregate / Double(max(1, inflight))
+            let floor = max(12 * 1024, avgPerConn * 0.5)
+            var preemptedThisTick = 0
+            for item in samples.sorted(by: { $0.bps < $1.bps }) {
+                if preemptedThisTick >= 2 { break }
+                let h = item.h
+                guard !h.preempted, let task = h.task else { continue }
+                if endgame {
+                    guard item.age >= minAge else { continue }
+                } else {
+                    guard item.age >= minAge, item.remaining > 128 * 1024 else { continue }
+                }
+                guard item.bps < floor,
                       h.preemptCount < 3,
-                      now.timeIntervalSince(h.lastPreemptAt) >= 10,
-                      preemptedThisTick < 2 else { continue }
+                      now.timeIntervalSince(h.lastPreemptAt) >= 10 else { continue }
                 h.preempted = true
                 h.preemptCount = ctx.bumpPreempt(h.index)
                 h.lastPreemptAt = now
@@ -352,7 +411,7 @@ final class ChunkedDownloader: NSObject, URLSessionDataDelegate {
 
         let handler = Handler(ctx: ctx, index: index, partURL: partURL, start: start, end: end, resumeOffset: have)
         handler.fileHandle = fh
-        let task = session.dataTask(with: req)
+        let task = currentSession().dataTask(with: req)
         handler.task = task
         lock.lock(); handlers[task.taskIdentifier] = handler; lock.unlock()
         task.resume()
