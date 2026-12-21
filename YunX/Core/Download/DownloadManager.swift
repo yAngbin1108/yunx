@@ -240,6 +240,8 @@ final class DownloadManager: ObservableObject {
     private func start(_ item: DownloadItem) {
         update(item.id) { $0.state = .running }
         lastTick[item.id] = (Date(), item.receivedBytes)
+        // 下载期间靠这个定时器推动 UI 刷新（rev 递增）；漏掉它进度条和速度都不会动
+        startRefreshTimer()
         let id = item.id
         tasks[id] = Task { [weak self] in
             guard let self else { return }
